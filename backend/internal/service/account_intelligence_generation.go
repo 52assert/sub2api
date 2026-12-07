@@ -242,7 +242,7 @@ func validateIntelligenceEffort(protocol, model, effort string) error {
 		}
 		if strings.HasPrefix(lower, "glm-") {
 			levels := []string{"high", "max"}
-			if isGLM53Model(lower) {
+			if isGLMThreeTierForcedThinkingModel(lower) {
 				levels = append(levels, "low")
 			}
 			if !containsIntelligenceEffort(levels, effort) {
