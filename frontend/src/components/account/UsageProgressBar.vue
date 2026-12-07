@@ -91,6 +91,7 @@ const props = withDefaults(
     labelWidth?: 'fixed' | 'auto'
     /** 是否在倒计时右侧附带具体重置时间（本地时区） */
     showResetDateTime?: boolean
+    precisePercent?: boolean
   }>(),
   { labelWidth: 'fixed', showResetDateTime: true }
 )
@@ -190,6 +191,9 @@ const barWidth = computed(() => {
 // Display percentage (cap at 999% for readability)
 const displayPercent = computed(() => {
   if (props.utilizationUnknown) return '—'
+  if (props.precisePercent && props.utilization > 0 && props.utilization < 100) {
+    return props.utilization < 0.01 ? '<0.01%' : `${props.utilization.toFixed(2)}%`
+  }
   const percent = Math.round(
     props.remainingCapacity
       ? Math.min(Math.max(props.utilization, 0), 100)
