@@ -15,6 +15,9 @@ func TestIntelligenceValidationUsesMappedTextModelAndChecksEffort(t *testing.T) 
 	account := &Account{Platform: PlatformOpenAI, Type: AccountTypeAPIKey, Credentials: map[string]any{"model_mapping": map[string]any{"gpt-image-text": "gpt-5.4", "public-media": "gpt-image-2"}}}
 	require.NoError(t, svc.ValidateIntelligenceTest(account, "gpt-image-text", "default"))
 	require.Error(t, svc.ValidateIntelligenceTest(account, "public-media", "high"))
+	require.Error(t, svc.ValidateIntelligenceTest(account, "gpt-image-text", "max"))
+	require.NoError(t, svc.ValidateIntelligenceTest(&Account{Platform: PlatformOpenAI, Type: AccountTypeAPIKey}, "gpt-6.3-astra", "max"))
+	require.Error(t, svc.ValidateIntelligenceTest(&Account{Platform: PlatformOpenAI, Type: AccountTypeAPIKey}, "gpt-6.3-astra", "none"))
 	account.Credentials = nil
 	account.Platform = PlatformAnthropic
 	require.Error(t, svc.ValidateIntelligenceTest(account, "claude-sonnet-4-6", "none"))

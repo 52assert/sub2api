@@ -229,10 +229,10 @@ func validateIntelligenceEffort(protocol, model, effort string) error {
 			return unsupported()
 		}
 	default:
-		if err := openai.ValidateGPT61SolReasoningEffort(model, effort); err != nil {
+		if err := openai.ValidateGPT61ReasoningEffort(model, effort); err != nil {
 			return err
 		}
-		if effort == "max" && !supportsOpenAIReasoningEffortMax(model) {
+		if effort == "max" && usesLegacyOpenAIMaxEffort(model) {
 			return unsupported()
 		}
 		if strings.Contains(lower, "deepseek-v4") || strings.HasPrefix(lower, "deepseek-flash") {
