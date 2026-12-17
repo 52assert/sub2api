@@ -2,6 +2,7 @@ package service
 
 import (
 	"regexp"
+	"strconv"
 	"strings"
 	"unicode/utf8"
 )
@@ -9,13 +10,20 @@ import (
 const (
 	maxNormalizedUALabelBytes = 255
 	maxStoredRawUABytes       = 512
+	windows11MinBuild         = 22000
 )
 
-var uaVersionTokenRegex = regexp.MustCompile(`^[vV]?\d+(?:[._-]\d+)*(?:[-+][0-9A-Za-z._-]+)?$`)
+var (
+	uaVersionTokenRegex       = regexp.MustCompile(`^[vV]?\d+(?:[._-]\d+)*(?:[-+][0-9A-Za-z._-]+)?$`)
+	uaEnvWindows10BuildRegex  = regexp.MustCompile(`^10[._]0[._](\d+)(?:[._-].*)?$`)
+	uaEnvCompoundVersionRegex = regexp.MustCompile(`^([vV]?)(\d+)(?:[._]\d+)+(?:[-+][0-9A-Za-z._-]+)?$`)
+)
 
 // NormalizeUserAgentForLimit normalizes a raw User-Agent header into a stable deduplication key
-// and display label. It strips client, terminal, and trailing build/originator versions while
-// preserving the client name and primary environment block (OS name, OS version, architecture).
+// and display label. It strips client, terminal, trailing build/originator versions, and OS
+// minor/patch/build versions while preserving the client name and primary environment block
+// (OS name, OS major version, architecture). Windows NT 10.0.<build> is mapped to Windows 11
+// when build >= 22000 and Windows 10 otherwise.
 func NormalizeUserAgentForLimit(raw string) (key string, label string) {
 	collapsed := strings.Join(strings.Fields(strings.TrimSpace(raw)), " ")
 	if collapsed == "" {
@@ -63,12 +71,72 @@ func normalizeUAEnvSegment(segment string) string {
 	parts := strings.Split(segment, ";")
 	cleaned := make([]string, 0, len(parts))
 	for _, part := range parts {
-		part = strings.Join(strings.Fields(strings.TrimSpace(part)), " ")
-		if part != "" {
-			cleaned = append(cleaned, part)
+		normalized := normalizeUAEnvPart(part)
+		if normalized != "" {
+			cleaned = append(cleaned, normalized)
 		}
 	}
 	return strings.Join(cleaned, "; ")
+}
+
+func normalizeUAEnvPart(part string) string {
+	tokens := strings.Fields(strings.TrimSpace(part))
+	if len(tokens) == 0 {
+		return ""
+	}
+	out := make([]string, 0, len(tokens))
+	for i, tok := range tokens {
+		trailingComma := ""
+		core := tok
+		if len(core) > 1 && strings.HasSuffix(core, ",") {
+			trailingComma = ","
+			core = core[:len(core)-1]
+		}
+		out = append(out, normalizeUAEnvToken(tokens, i, core)+trailingComma)
+	}
+	return strings.Join(out, " ")
+}
+
+func isWindowsVersionContext(tokens []string, idx int) bool {
+	if idx >= 1 && strings.EqualFold(tokens[idx-1], "windows") {
+		return true
+	}
+	if idx >= 2 && strings.EqualFold(tokens[idx-2], "windows") && strings.EqualFold(tokens[idx-1], "nt") {
+		return true
+	}
+	return false
+}
+
+func normalizeWindowsBuildMajor(buildStr string) string {
+	if build, err := strconv.Atoi(buildStr); err == nil && build >= windows11MinBuild {
+		return "11"
+	}
+	return "10"
+}
+
+func normalizeUAEnvToken(tokens []string, idx int, core string) string {
+	if isWindowsVersionContext(tokens, idx) {
+		if m := uaEnvWindows10BuildRegex.FindStringSubmatch(core); len(m) == 2 {
+			return normalizeWindowsBuildMajor(m[1])
+		}
+	}
+	if m := uaEnvCompoundVersionRegex.FindStringSubmatch(core); len(m) == 3 {
+		return m[1] + m[2]
+	}
+	if sepIdx := strings.IndexAny(core, "/:"); sepIdx > 0 && sepIdx < len(core)-1 {
+		left := core[:sepIdx]
+		sep := core[sepIdx : sepIdx+1]
+		right := core[sepIdx+1:]
+		if strings.EqualFold(left, "windows") {
+			if m := uaEnvWindows10BuildRegex.FindStringSubmatch(right); len(m) == 2 {
+				return left + sep + normalizeWindowsBuildMajor(m[1])
+			}
+		}
+		if m := uaEnvCompoundVersionRegex.FindStringSubmatch(right); len(m) == 3 {
+			return left + sep + m[1] + m[2]
+		}
+	}
+	return core
 }
 
 func stripClientPrefixVersions(prefix string) string {

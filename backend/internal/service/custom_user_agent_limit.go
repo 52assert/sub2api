@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"sort"
 	"strconv"
 	"strings"
 	"sync"
@@ -898,4 +899,265 @@ func (s *CustomUserAgentLimitService) ClearUserRecords(ctx context.Context, user
 	deleted, _ := res.RowsAffected()
 	s.invalidateUserCaches(userID)
 	return deleted, nil
+}
+
+func reconcileUserAgentSource(lastRawUA, uaLabel string) string {
+	if strings.TrimSpace(lastRawUA) != "" {
+		return lastRawUA
+	}
+	if trimmed := strings.TrimSpace(uaLabel); trimmed != "" && trimmed != "(empty)" {
+		return trimmed
+	}
+	return ""
+}
+
+type uaReconcileGroup struct {
+	targetKey       string
+	targetLabel     string
+	winner          CustomUserAgentRecord
+	loserIDs        []int64
+	mergedLastRawUA string
+	mergedFirstSeen time.Time
+	mergedLastSeen  time.Time
+	mergedCount     int64
+}
+
+// ReconcileNormalizedRecords re-normalizes historical custom_user_agent_records rows
+// using the current NormalizeUserAgentForLimit rules and merges duplicates per user.
+// It is idempotent and exits quickly when all stored rows already match current keys/labels.
+func (s *CustomUserAgentLimitService) ReconcileNormalizedRecords(ctx context.Context) error {
+	if s == nil || s.db == nil {
+		return nil
+	}
+
+	rows, err := s.db.QueryContext(
+		ctx,
+		`SELECT user_id, ua_key, ua_label, last_raw_ua
+		 FROM custom_user_agent_records
+		 ORDER BY user_id, id`,
+	)
+	if err != nil {
+		return fmt.Errorf("scan user-agent records for reconcile: %w", err)
+	}
+
+	dirtyUsersSet := make(map[int64]struct{})
+	seenKeys := make(map[userAgentTouchKey]struct{})
+	for rows.Next() {
+		var uid int64
+		var uaKey, uaLabel, lastRawUA string
+		if scanErr := rows.Scan(&uid, &uaKey, &uaLabel, &lastRawUA); scanErr != nil {
+			_ = rows.Close()
+			return fmt.Errorf("scan user-agent record for reconcile: %w", scanErr)
+		}
+		newKey, newLabel := NormalizeUserAgentForLimit(reconcileUserAgentSource(lastRawUA, uaLabel))
+		if newKey != uaKey || newLabel != uaLabel {
+			dirtyUsersSet[uid] = struct{}{}
+		}
+		tk := userAgentTouchKey{userID: uid, uaKey: newKey}
+		if _, exists := seenKeys[tk]; exists {
+			dirtyUsersSet[uid] = struct{}{}
+		} else {
+			seenKeys[tk] = struct{}{}
+		}
+	}
+	if err := rows.Err(); err != nil {
+		_ = rows.Close()
+		return fmt.Errorf("iterate user-agent records for reconcile: %w", err)
+	}
+	_ = rows.Close()
+
+	if len(dirtyUsersSet) == 0 {
+		return nil
+	}
+
+	dirtyUsers := make([]int64, 0, len(dirtyUsersSet))
+	for uid := range dirtyUsersSet {
+		dirtyUsers = append(dirtyUsers, uid)
+	}
+	sort.Slice(dirtyUsers, func(i, j int) bool { return dirtyUsers[i] < dirtyUsers[j] })
+
+	var reconciledUsers, mergedRows, updatedRows int
+	for _, uid := range dirtyUsers {
+		merged, updated, err := s.reconcileUserRecords(ctx, uid)
+		if err != nil {
+			return err
+		}
+		if merged > 0 || updated > 0 {
+			reconciledUsers++
+			mergedRows += merged
+			updatedRows += updated
+		}
+	}
+
+	if reconciledUsers > 0 {
+		slog.Info(
+			"reconciled custom user-agent records",
+			"users", reconciledUsers,
+			"merged_rows", mergedRows,
+			"updated_rows", updatedRows,
+		)
+	}
+	return nil
+}
+
+func (s *CustomUserAgentLimitService) reconcileUserRecords(ctx context.Context, userID int64) (mergedRows int, updatedRows int, err error) {
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return 0, 0, fmt.Errorf("begin reconcile tx for user %d: %w", userID, err)
+	}
+	defer func() {
+		_ = tx.Rollback()
+	}()
+
+	if _, err := tx.ExecContext(ctx, `SELECT pg_advisory_xact_lock($1)`, userAgentAdvisoryLockID(userID)); err != nil {
+		return 0, 0, fmt.Errorf("lock user %d for ua reconcile: %w", userID, err)
+	}
+
+	rows, err := tx.QueryContext(
+		ctx,
+		`SELECT id, ua_key, ua_label, last_raw_ua, first_seen_at, last_seen_at, request_count
+		 FROM custom_user_agent_records
+		 WHERE user_id = $1
+		 ORDER BY last_seen_at DESC, id DESC`,
+		userID,
+	)
+	if err != nil {
+		return 0, 0, fmt.Errorf("query user %d records for reconcile: %w", userID, err)
+	}
+
+	groupsByKey := make(map[string]*uaReconcileGroup)
+	groupOrder := make([]*uaReconcileGroup, 0)
+	for rows.Next() {
+		var rec CustomUserAgentRecord
+		if scanErr := rows.Scan(
+			&rec.ID,
+			&rec.UAKey,
+			&rec.UALabel,
+			&rec.LastRawUA,
+			&rec.FirstSeenAt,
+			&rec.LastSeenAt,
+			&rec.RequestCount,
+		); scanErr != nil {
+			_ = rows.Close()
+			return 0, 0, fmt.Errorf("scan user %d record for reconcile: %w", userID, scanErr)
+		}
+		rec.FirstSeenAt = rec.FirstSeenAt.UTC()
+		rec.LastSeenAt = rec.LastSeenAt.UTC()
+		rec.UserID = userID
+
+		newKey, newLabel := NormalizeUserAgentForLimit(reconcileUserAgentSource(rec.LastRawUA, rec.UALabel))
+		group, exists := groupsByKey[newKey]
+		if !exists {
+			group = &uaReconcileGroup{
+				targetKey:       newKey,
+				targetLabel:     newLabel,
+				winner:          rec,
+				mergedLastRawUA: rec.LastRawUA,
+				mergedFirstSeen: rec.FirstSeenAt,
+				mergedLastSeen:  rec.LastSeenAt,
+				mergedCount:     rec.RequestCount,
+			}
+			groupsByKey[newKey] = group
+			groupOrder = append(groupOrder, group)
+			continue
+		}
+
+		group.loserIDs = append(group.loserIDs, rec.ID)
+		if rec.FirstSeenAt.Before(group.mergedFirstSeen) {
+			group.mergedFirstSeen = rec.FirstSeenAt
+		}
+		if rec.LastSeenAt.After(group.mergedLastSeen) {
+			group.mergedLastSeen = rec.LastSeenAt
+		}
+		if strings.TrimSpace(group.mergedLastRawUA) == "" && strings.TrimSpace(rec.LastRawUA) != "" {
+			group.mergedLastRawUA = rec.LastRawUA
+		}
+		group.mergedCount += rec.RequestCount
+	}
+	if err := rows.Err(); err != nil {
+		_ = rows.Close()
+		return 0, 0, fmt.Errorf("iterate user %d records for reconcile: %w", userID, err)
+	}
+	_ = rows.Close()
+
+	var allLoserIDs []int64
+	survivingOldKeys := make(map[string]int64, len(groupOrder))
+	toUpdate := make([]*uaReconcileGroup, 0)
+	for _, group := range groupOrder {
+		allLoserIDs = append(allLoserIDs, group.loserIDs...)
+		survivingOldKeys[group.winner.UAKey] = group.winner.ID
+
+		needsUpdate := len(group.loserIDs) > 0 ||
+			group.winner.UAKey != group.targetKey ||
+			group.winner.UALabel != group.targetLabel ||
+			group.winner.LastRawUA != group.mergedLastRawUA ||
+			!group.winner.FirstSeenAt.Equal(group.mergedFirstSeen) ||
+			!group.winner.LastSeenAt.Equal(group.mergedLastSeen) ||
+			group.winner.RequestCount != group.mergedCount
+		if needsUpdate {
+			toUpdate = append(toUpdate, group)
+		}
+	}
+
+	if len(allLoserIDs) == 0 && len(toUpdate) == 0 {
+		return 0, 0, nil
+	}
+
+	if len(allLoserIDs) > 0 {
+		if _, err := tx.ExecContext(
+			ctx,
+			`DELETE FROM custom_user_agent_records WHERE user_id = $1 AND id = ANY($2)`,
+			userID, pq.Array(allLoserIDs),
+		); err != nil {
+			return 0, 0, fmt.Errorf("delete merged user-agent records for user %d: %w", userID, err)
+		}
+		mergedRows = len(allLoserIDs)
+	}
+
+	// Stage any row whose target ua_key currently belongs to another surviving row to avoid unique constraint conflicts.
+	for _, group := range toUpdate {
+		if group.winner.UAKey == group.targetKey {
+			continue
+		}
+		if occupantID, occupied := survivingOldKeys[group.targetKey]; occupied && occupantID != group.winner.ID {
+			if _, err := tx.ExecContext(
+				ctx,
+				`UPDATE custom_user_agent_records SET ua_key = $3 WHERE id = $1 AND user_id = $2`,
+				group.winner.ID, userID, fmt.Sprintf("__reconcile__:%d", group.winner.ID),
+			); err != nil {
+				return 0, 0, fmt.Errorf("stage user-agent key for record %d: %w", group.winner.ID, err)
+			}
+		}
+	}
+
+	for _, group := range toUpdate {
+		if _, err := tx.ExecContext(
+			ctx,
+			`UPDATE custom_user_agent_records
+			 SET ua_key = $3,
+			     ua_label = $4,
+			     last_raw_ua = $5,
+			     first_seen_at = $6,
+			     last_seen_at = $7,
+			     request_count = $8
+			 WHERE id = $1 AND user_id = $2`,
+			group.winner.ID,
+			userID,
+			group.targetKey,
+			group.targetLabel,
+			group.mergedLastRawUA,
+			group.mergedFirstSeen,
+			group.mergedLastSeen,
+			group.mergedCount,
+		); err != nil {
+			return 0, 0, fmt.Errorf("update reconciled user-agent record %d: %w", group.winner.ID, err)
+		}
+		updatedRows++
+	}
+
+	if err := tx.Commit(); err != nil {
+		return 0, 0, fmt.Errorf("commit ua reconcile for user %d: %w", userID, err)
+	}
+	s.invalidateUserCaches(userID)
+	return mergedRows, updatedRows, nil
 }

@@ -100,8 +100,8 @@ function makeDetailResponse() {
       {
         id: 9,
         user_id: 42,
-        ua_key: 'codex desktop (mac os 26.3.1; arm64)',
-        ua_label: 'Codex Desktop (Mac OS 26.3.1; arm64)',
+        ua_key: 'codex desktop (mac os 26; arm64)',
+        ua_label: 'Codex Desktop (Mac OS 26; arm64)',
         last_raw_ua: 'Codex Desktop/0.171.0-alpha.13 (Mac OS 26.3.1; arm64)',
         first_seen_at: '2026-11-20T10:00:00Z',
         last_seen_at: '2026-11-23T09:00:00Z',
@@ -150,7 +150,7 @@ describe('UserAgentLimitModal', () => {
     await flushPromises()
 
     expect(getDetailMock).toHaveBeenCalledWith(42)
-    expect(wrapper.text()).toContain('Codex Desktop (Mac OS 26.3.1; arm64)')
+    expect(wrapper.text()).toContain('Codex Desktop (Mac OS 26; arm64)')
 
     await wrapper.get('[data-testid="ua-policy-mode-exempt"]').trigger('click')
     await wrapper.get('[data-testid="ua-policy-note-input"]').setValue('vip')
