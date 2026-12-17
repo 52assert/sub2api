@@ -17,7 +17,10 @@ import (
 	"github.com/redis/go-redis/v9"
 )
 
-const frameSrcRefreshTimeout = 5 * time.Second
+const (
+	frameSrcRefreshTimeout    = 5 * time.Second
+	userAgentReconcileTimeout = 15 * time.Second
+)
 
 // SetupRouter 配置路由器中间件和路由
 func SetupRouter(
@@ -41,6 +44,11 @@ func SetupRouter(
 	middleware2.SetIngressRejectRecorder(opsService)
 	if handlers != nil && handlers.Admin != nil && handlers.Admin.User != nil {
 		if limiter := handlers.Admin.User.CustomUserAgentLimitService(); limiter != nil {
+			reconcileCtx, cancelReconcile := context.WithTimeout(context.Background(), userAgentReconcileTimeout)
+			if err := limiter.ReconcileNormalizedRecords(reconcileCtx); err != nil {
+				log.Printf("Warning: failed to reconcile User-Agent limit records: %v", err)
+			}
+			cancelReconcile()
 			middleware2.SetUserAgentLimiter(limiter)
 		} else {
 			middleware2.SetUserAgentLimiter(nil)

@@ -252,7 +252,7 @@ export default {
       userAgentLimit: {
         title: 'User-Agent 数量限制',
         description: '限制单个用户在滚动时间窗口内可使用的客户端环境（User-Agent）数量，防止多设备/多人共享账号',
-        dedupRuleNote: '去重规则：自动忽略客户端、终端和构建版本号变化（如 Codex Desktop/0.169.1 与 0.171.0 同系统版本合并计数），但不同操作系统版本、架构或客户端类型分别计入。已录入的环境在超限后仍可继续使用，新环境将被 403 拦截。',
+        dedupRuleNote: '去重规则：自动忽略客户端、终端、构建版本及操作系统小版本/Build 号变化（如 Windows 11 的 26200/26300、Mac OS 27.2/27.3 合并计数），但不同系统大版本（如 Windows 10 与 11、Mac OS 26 与 27）、架构或客户端类型分别计入。已录入的环境在超限后仍可继续使用，新环境将被 403 拦截。',
         enabled: '启用 User-Agent 数量限制',
         enabledHint: '开启后在网关请求鉴权时统计并拦截超出上限的新客户端环境。',
         maxUserAgents: '单用户最大数量',

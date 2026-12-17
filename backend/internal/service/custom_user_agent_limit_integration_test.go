@@ -132,8 +132,9 @@ func TestCustomUserAgentLimitEndToEnd(t *testing.T) {
 	for _, ua := range firstEnvs {
 		require.NoError(t, svc.CheckAndRecord(ctx, 10, RoleUser, ua))
 	}
-	// Version upgrade of slot #1 & slot #5 must stay within 5.
+	// Version and OS minor/patch upgrades of slot #1 & slot #5 must stay within 5.
 	require.NoError(t, svc.CheckAndRecord(ctx, 10, RoleUser, "Codex Desktop/0.171.0-alpha.13 (Mac OS 26.3.1; arm64) unknown (Codex Desktop; 26.1117.41037)"))
+	require.NoError(t, svc.CheckAndRecord(ctx, 10, RoleUser, "Codex Desktop/0.176.0-alpha.10 (Mac OS 26.7.0; arm64) unknown (Codex Desktop; 26.1204.51411)"))
 	require.NoError(t, svc.CheckAndRecord(ctx, 10, RoleUser, "OpenAI/Python 3.51.0"))
 
 	// Bypass touchCache to verify concurrent 6th UA race safety under advisory lock.
@@ -226,4 +227,72 @@ func TestCustomUserAgentLimitEndToEnd(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, 0, detailAfterClear.Summary.ActiveCount)
 	require.Empty(t, detailAfterClear.Records)
+}
+
+func TestCustomUserAgentLimitReconcileNormalizedRecords(t *testing.T) {
+	db := customUserAgentLimitTestDB(t)
+	ctx := context.Background()
+
+	_, err := db.ExecContext(ctx, `
+		INSERT INTO users (id, username, email, role) VALUES
+		(20, 'bob', 'bob@example.com', 'user');
+	`)
+	require.NoError(t, err)
+
+	now := time.Date(2026, 12, 17, 22, 30, 0, 0, time.UTC)
+	repo := &uaIntegrationSettingRepo{values: make(map[string]string)}
+	svc := ProvideCustomUserAgentLimitService(db, repo)
+	svc.now = func() time.Time { return now }
+
+	tDesktopOld := time.Date(2026, 12, 7, 22, 36, 2, 0, time.UTC)
+	tDesktopNew := time.Date(2026, 12, 17, 22, 23, 37, 0, time.UTC)
+	tTuiOld := time.Date(2026, 11, 29, 23, 46, 21, 0, time.UTC)
+	tTuiNew := time.Date(2026, 12, 10, 21, 46, 46, 0, time.UTC)
+	tSwitch := time.Date(2026, 12, 17, 21, 58, 0, 0, time.UTC)
+
+	_, err = db.ExecContext(ctx, `
+		INSERT INTO custom_user_agent_records
+			(user_id, ua_key, ua_label, last_raw_ua, first_seen_at, last_seen_at, request_count)
+		VALUES
+			(20, 'codex desktop (windows 10.0.26300; x86_64)', 'Codex Desktop (Windows 10.0.26300; x86_64)', 'Codex Desktop/0.178.0-alpha.5 (Windows 10.0.26300; x86_64) unknown', $1, $1, 1254),
+			(20, 'cc-switch', 'cc-switch', 'cc-switch', $2, $2, 7),
+			(20, 'codex-tui (windows 10.0.26300; x86_64)', 'codex-tui (Windows 10.0.26300; x86_64)', 'codex-tui/0.175.0 (Windows 10.0.26300; x86_64)', $3, $3, 1),
+			(20, 'codex desktop (windows 10.0.26200; x86_64)', 'Codex Desktop (Windows 10.0.26200; x86_64)', 'Codex Desktop/0.174.0-alpha.17 (Windows 10.0.26200; x86_64) unknown', $4, $4, 183),
+			(20, 'codex-tui (windows 10.0.26200; x86_64)', 'codex-tui (Windows 10.0.26200; x86_64)', 'codex-tui/0.171.0 (Windows 10.0.26200; x86_64)', $5, $5, 6);
+	`, tDesktopNew, tSwitch, tTuiNew, tDesktopOld, tTuiOld)
+	require.NoError(t, err)
+
+	require.NoError(t, svc.ReconcileNormalizedRecords(ctx))
+
+	detail, err := svc.GetUserDetail(ctx, 20)
+	require.NoError(t, err)
+	require.Equal(t, 3, detail.Summary.ActiveCount)
+	require.False(t, detail.Summary.AtLimit)
+	require.Len(t, detail.Records, 3)
+
+	byKey := make(map[string]CustomUserAgentRecord, len(detail.Records))
+	for _, rec := range detail.Records {
+		byKey[rec.UAKey] = rec
+	}
+
+	desktopRec, ok := byKey["codex desktop (windows 11; x86_64)"]
+	require.True(t, ok)
+	require.Equal(t, "Codex Desktop (Windows 11; x86_64)", desktopRec.UALabel)
+	require.Equal(t, int64(1437), desktopRec.RequestCount)
+	require.True(t, desktopRec.FirstSeenAt.Equal(tDesktopOld))
+	require.True(t, desktopRec.LastSeenAt.Equal(tDesktopNew))
+
+	tuiRec, ok := byKey["codex-tui (windows 11; x86_64)"]
+	require.True(t, ok)
+	require.Equal(t, "codex-tui (Windows 11; x86_64)", tuiRec.UALabel)
+	require.Equal(t, int64(7), tuiRec.RequestCount)
+	require.True(t, tuiRec.FirstSeenAt.Equal(tTuiOld))
+	require.True(t, tuiRec.LastSeenAt.Equal(tTuiNew))
+
+	switchRec, ok := byKey["cc-switch"]
+	require.True(t, ok)
+	require.Equal(t, int64(7), switchRec.RequestCount)
+
+	// Re-running reconciliation must be an idempotent no-op.
+	require.NoError(t, svc.ReconcileNormalizedRecords(ctx))
 }

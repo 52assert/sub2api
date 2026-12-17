@@ -10,6 +10,7 @@ import (
 
 	"github.com/DATA-DOG/go-sqlmock"
 	infraerrors "github.com/Wei-Shaw/sub2api/internal/pkg/errors"
+	"github.com/lib/pq"
 	"github.com/stretchr/testify/require"
 )
 
@@ -119,11 +120,11 @@ func TestCustomUserAgentLimitService_CheckAndRecord_AllowsExistingAndRejectsSixt
 	err := svc.CheckAndRecord(ctx, 42, RoleUser, "Codex Desktop/0.169.1 (Mac OS 26.3.1; arm64) unknown (Codex Desktop; 26.1111.71704)")
 	require.NoError(t, err)
 
-	// 2. Version upgrade on the same normalized environment hits touchCache with zero DB queries.
-	err = svc.CheckAndRecord(ctx, 42, RoleUser, "Codex Desktop/0.171.0-alpha.13 (Mac OS 26.3.1; arm64) unknown (Codex Desktop; 26.1117.31558)")
+	// 2. Client version and OS minor/patch upgrade on the same OS major version hits touchCache with zero DB queries.
+	err = svc.CheckAndRecord(ctx, 42, RoleUser, "Codex Desktop/0.171.0-alpha.13 (Mac OS 26.7.0; arm64) unknown (Codex Desktop; 26.1117.31558)")
 	require.NoError(t, err)
 
-	// 3. New environment when user already has 5 active entries in last 30 days -> UserAgentLimitExceededError.
+	// 3. New OS major version when user already has 5 active entries in last 30 days -> UserAgentLimitExceededError.
 	mock.ExpectBegin()
 	mock.ExpectExec(regexp.QuoteMeta(`SELECT pg_advisory_xact_lock($1)`)).
 		WillReturnResult(sqlmock.NewResult(0, 1))
@@ -140,7 +141,7 @@ func TestCustomUserAgentLimitService_CheckAndRecord_AllowsExistingAndRejectsSixt
 	require.Equal(t, 5, limitErr.ActiveCount)
 	require.Equal(t, 5, limitErr.MaxAllowed)
 	require.Equal(t, 30, limitErr.WindowDays)
-	require.Equal(t, "Codex Desktop (Mac OS 27.2.0; arm64)", limitErr.NormalizedUA)
+	require.Equal(t, "Codex Desktop (Mac OS 27; arm64)", limitErr.NormalizedUA)
 
 	// 4. First UA (already in touchCache) still succeeds cleanly even when limit was hit by a 6th UA.
 	err = svc.CheckAndRecord(ctx, 42, RoleUser, "Codex Desktop/0.169.1 (Mac OS 26.3.1; arm64)")
@@ -303,4 +304,72 @@ func TestCustomUserAgentLimitService_AdminCRUDAndCacheInvalidation(t *testing.T)
 	require.Equal(t, "vip", summaries[3].Note)
 
 	require.NoError(t, mock.ExpectationsWereMet())
+}
+
+func TestCustomUserAgentLimitService_ReconcileNormalizedRecords(t *testing.T) {
+	t.Run("no-op when all records already match current normalization", func(t *testing.T) {
+		svc, mock, _ := newTestUALimitService(t, nil)
+		mock.ExpectQuery(regexp.QuoteMeta(`SELECT user_id, ua_key, ua_label, last_raw_ua`)).
+			WillReturnRows(sqlmock.NewRows([]string{"user_id", "ua_key", "ua_label", "last_raw_ua"}).
+				AddRow(int64(42), "codex desktop (windows 11; x86_64)", "Codex Desktop (Windows 11; x86_64)", "Codex Desktop/0.178.0-alpha.5 (Windows 10.0.26300; x86_64)").
+				AddRow(int64(42), "cc-switch", "cc-switch", "cc-switch"))
+
+		require.NoError(t, svc.ReconcileNormalizedRecords(context.Background()))
+		require.NoError(t, mock.ExpectationsWereMet())
+	})
+
+	t.Run("merges screenshot Windows 11 build records 5 -> 3 and preserves earliest/latest timestamps and sum", func(t *testing.T) {
+		svc, mock, _ := newTestUALimitService(t, nil)
+		now := svc.nowFunc()
+		svc.setCachedTouch(42, "codex desktop (windows 10.0.26300; x86_64)", now)
+
+		t1Old := time.Date(2026, 12, 1, 10, 0, 0, 0, time.UTC)
+		t1Last := time.Date(2026, 12, 7, 22, 36, 2, 0, time.UTC)
+		t2New := time.Date(2026, 12, 17, 22, 23, 37, 0, time.UTC)
+		t3Old := time.Date(2026, 11, 25, 10, 0, 0, 0, time.UTC)
+		t3Last := time.Date(2026, 11, 29, 23, 46, 21, 0, time.UTC)
+		t4New := time.Date(2026, 12, 10, 21, 46, 46, 0, time.UTC)
+		t5 := time.Date(2026, 12, 17, 21, 58, 0, 0, time.UTC)
+
+		rawDesktopNew := "Codex Desktop/0.178.0-alpha.5 (Windows 10.0.26300; x86_64) unknown (Codex Desktop; 26.1212.42035)"
+		rawDesktopOld := "Codex Desktop/0.174.0-alpha.17 (Windows 10.0.26200; x86_64) unknown (Codex Desktop; 26.1201.41126)"
+		rawTuiNew := "codex-tui/0.175.0 (Windows 10.0.26300; x86_64) WarpTerminal (codex-tui; 0.175.0)"
+		rawTuiOld := "codex-tui/0.171.0 (Windows 10.0.26200; x86_64) WarpTerminal (codex-tui; 0.172.0)"
+
+		mock.ExpectQuery(regexp.QuoteMeta(`SELECT user_id, ua_key, ua_label, last_raw_ua`)).
+			WillReturnRows(sqlmock.NewRows([]string{"user_id", "ua_key", "ua_label", "last_raw_ua"}).
+				AddRow(int64(42), "codex desktop (windows 10.0.26300; x86_64)", "Codex Desktop (Windows 10.0.26300; x86_64)", rawDesktopNew).
+				AddRow(int64(42), "cc-switch", "cc-switch", "cc-switch").
+				AddRow(int64(42), "codex-tui (windows 10.0.26300; x86_64)", "codex-tui (Windows 10.0.26300; x86_64)", rawTuiNew).
+				AddRow(int64(42), "codex desktop (windows 10.0.26200; x86_64)", "Codex Desktop (Windows 10.0.26200; x86_64)", rawDesktopOld).
+				AddRow(int64(42), "codex-tui (windows 10.0.26200; x86_64)", "codex-tui (Windows 10.0.26200; x86_64)", rawTuiOld))
+
+		mock.ExpectBegin()
+		mock.ExpectExec(regexp.QuoteMeta(`SELECT pg_advisory_xact_lock($1)`)).
+			WithArgs(userAgentAdvisoryLockID(42)).
+			WillReturnResult(sqlmock.NewResult(0, 1))
+		mock.ExpectQuery(regexp.QuoteMeta(`SELECT id, ua_key, ua_label, last_raw_ua, first_seen_at, last_seen_at, request_count`)).
+			WithArgs(int64(42)).
+			WillReturnRows(sqlmock.NewRows([]string{"id", "ua_key", "ua_label", "last_raw_ua", "first_seen_at", "last_seen_at", "request_count"}).
+				AddRow(int64(101), "codex desktop (windows 10.0.26300; x86_64)", "Codex Desktop (Windows 10.0.26300; x86_64)", rawDesktopNew, t2New, t2New, int64(1254)).
+				AddRow(int64(102), "cc-switch", "cc-switch", "cc-switch", t5, t5, int64(7)).
+				AddRow(int64(103), "codex-tui (windows 10.0.26300; x86_64)", "codex-tui (Windows 10.0.26300; x86_64)", rawTuiNew, t4New, t4New, int64(1)).
+				AddRow(int64(104), "codex desktop (windows 10.0.26200; x86_64)", "Codex Desktop (Windows 10.0.26200; x86_64)", rawDesktopOld, t1Old, t1Last, int64(183)).
+				AddRow(int64(105), "codex-tui (windows 10.0.26200; x86_64)", "codex-tui (Windows 10.0.26200; x86_64)", rawTuiOld, t3Old, t3Last, int64(6)))
+
+		mock.ExpectExec(regexp.QuoteMeta(`DELETE FROM custom_user_agent_records WHERE user_id = $1 AND id = ANY($2)`)).
+			WithArgs(int64(42), pq.Array([]int64{104, 105})).
+			WillReturnResult(sqlmock.NewResult(0, 2))
+		mock.ExpectExec(regexp.QuoteMeta(`UPDATE custom_user_agent_records`)).
+			WithArgs(int64(101), int64(42), "codex desktop (windows 11; x86_64)", "Codex Desktop (Windows 11; x86_64)", rawDesktopNew, t1Old, t2New, int64(1437)).
+			WillReturnResult(sqlmock.NewResult(0, 1))
+		mock.ExpectExec(regexp.QuoteMeta(`UPDATE custom_user_agent_records`)).
+			WithArgs(int64(103), int64(42), "codex-tui (windows 11; x86_64)", "codex-tui (Windows 11; x86_64)", rawTuiNew, t3Old, t4New, int64(7)).
+			WillReturnResult(sqlmock.NewResult(0, 1))
+		mock.ExpectCommit()
+
+		require.NoError(t, svc.ReconcileNormalizedRecords(context.Background()))
+		require.False(t, svc.getCachedTouch(42, "codex desktop (windows 10.0.26300; x86_64)", now))
+		require.NoError(t, mock.ExpectationsWereMet())
+	})
 }

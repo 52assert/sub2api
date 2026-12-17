@@ -252,7 +252,7 @@ export default {
       userAgentLimit: {
         title: 'User-Agent Limit',
         description: 'Limit the number of distinct client environments (User-Agent) a user can use within a rolling window to prevent multi-device account sharing',
-        dedupRuleNote: 'Deduplication ignores client, terminal, and build version upgrades (for example Codex Desktop/0.169.1 and 0.171.0 on the same OS version count as 1), while different OS versions, architectures, or client apps count separately. Existing recorded environments keep working; only new ones beyond the limit are rejected with HTTP 403.',
+        dedupRuleNote: 'Deduplication ignores client, terminal, build, and OS minor/patch/build updates (for example Windows 11 builds 26200/26300 or Mac OS 27.2/27.3 count as 1), while different OS major versions (such as Windows 10 vs 11 or Mac OS 26 vs 27), architectures, or client apps count separately. Existing recorded environments keep working; only new ones beyond the limit are rejected with HTTP 403.',
         enabled: 'Enable User-Agent limit',
         enabledHint: 'Track normalized User-Agents on gateway requests and block new clients once the limit is reached.',
         maxUserAgents: 'Max User-Agents per user',
