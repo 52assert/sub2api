@@ -63,6 +63,7 @@ type SettingHandler struct {
 	totpService              *service.TotpService
 	userService              *service.UserService
 	userAgentLimit           *service.CustomUserAgentLimitService
+	codexForecastReset       *service.CustomCodexForecastResetService
 }
 
 // NewSettingHandler 创建系统设置处理器

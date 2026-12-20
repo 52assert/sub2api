@@ -344,7 +344,7 @@ func (s *CustomCodexResetService) applyWithOptions(ctx context.Context, id int64
 
 		if event != "" {
 			var superseded bool
-			err = tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM custom_codex_reset_actions a JOIN custom_codex_reset_events e ON e.id=$2 WHERE a.subscription_id=$1 AND a.operation_id<>$3 AND a.created_at>=e.observed_at)`, v.ID, event, operation).Scan(&superseded)
+			err = tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM custom_codex_reset_actions a JOIN custom_codex_reset_events e ON e.id=$2 WHERE a.subscription_id=$1 AND a.operation_id<>$3 AND (a.created_at>=e.observed_at OR (a.source='forecast' AND a.created_at>=e.announced_at-INTERVAL '5 minutes')))`, v.ID, event, operation).Scan(&superseded)
 			if err != nil {
 				return 0, err
 			}

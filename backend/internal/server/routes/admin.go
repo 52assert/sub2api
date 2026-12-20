@@ -626,6 +626,10 @@ func registerSettingsRoutes(admin *gin.RouterGroup, h *handler.Handlers, stepUpA
 		// User-Agent 数量限制配置
 		adminSettings.GET("/user-agent-limit", h.Admin.Setting.GetUserAgentLimitSettings)
 		adminSettings.PUT("/user-agent-limit", h.Admin.Setting.UpdateUserAgentLimitSettings)
+		// Codex 自动重置配置
+		adminSettings.GET("/codex-auto-reset", h.Admin.Setting.GetCodexAutoResetSettings)
+		adminSettings.PUT("/codex-auto-reset", h.Admin.Setting.UpdateCodexAutoResetSettings)
+		adminSettings.POST("/codex-auto-reset/run", h.Admin.Setting.RunCodexAutoResetNow)
 		// 流超时处理配置
 		adminSettings.GET("/stream-timeout", h.Admin.Setting.GetStreamTimeoutSettings)
 		adminSettings.PUT("/stream-timeout", h.Admin.Setting.UpdateStreamTimeoutSettings)
