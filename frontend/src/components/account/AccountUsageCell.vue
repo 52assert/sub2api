@@ -180,6 +180,7 @@
           :account="account"
           :readonly="readonly"
           @account-updated="handleQuotaResetAccountUpdated"
+          @account-error="emit('account-error', $event)"
         >
           <template #pre-actions>
             <button
@@ -228,6 +229,7 @@
           :readonly="readonly"
           class="mt-1"
           @account-updated="handleQuotaResetAccountUpdated"
+          @account-error="emit('account-error', $event)"
         />
       </div>
     </template>
@@ -850,6 +852,7 @@ const props = withDefaults(
 
 const emit = defineEmits<{
   'account-updated': [account: Account]
+  'account-error': [failure: { id: number; message: string }]
   'usage-loaded': [usage: AccountUsageInfo]
 }>()
 
