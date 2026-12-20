@@ -55,6 +55,7 @@ func ProvideAdminHandlers(
 	claudeResetCredits *service.ClaudeResetCreditService,
 	subscriberResetVotes *service.CustomSubscriberResetVoteService,
 	userAgentLimit *service.CustomUserAgentLimitService,
+	codexForecastReset *service.CustomCodexForecastResetService,
 ) *AdminHandlers {
 	accountHandler.SetCustomCodexResetService(customCodexReset)
 	accountHandler.SetCustomAccountScheduleService(accountSchedules)
@@ -65,6 +66,7 @@ func ProvideAdminHandlers(
 	accountHandler.SetClaudeResetCreditService(claudeResetCredits)
 	userHandler.SetCustomUserAgentLimitService(userAgentLimit)
 	settingHandler.SetCustomUserAgentLimitService(userAgentLimit)
+	settingHandler.SetCustomCodexForecastResetService(codexForecastReset)
 	return &AdminHandlers{
 		Dashboard:              dashboardHandler,
 		User:                   userHandler,

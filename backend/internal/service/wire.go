@@ -875,6 +875,7 @@ func ProvideAPIKeyService(
 var ProviderSet = wire.NewSet(
 	ProvideIntelligenceTestService,
 	ProvideCustomCodexResetService,
+	ProvideCustomCodexForecastResetService,
 	ProvideCustomAccountScheduleService,
 	ProvideCustomSubscriberResetVoteService,
 	ProvideCustomUserAgentLimitService,
@@ -1114,6 +1115,15 @@ func ProvideChannelMonitorV2Aggregator(repo ChannelMonitorV2Repository, db *sql.
 func ProvideCustomCodexResetService(db *sql.DB, accounts AccountRepository, subscriptions *SubscriptionService, usage *AccountUsageService) *CustomCodexResetService {
 	s := NewCustomCodexResetService(db, accounts, subscriptions)
 	s.probe = usage.probeCustomCodexReset
+	s.Start()
+	return s
+}
+
+func ProvideCustomCodexForecastResetService(db *sql.DB, accounts AccountRepository, subscriptions *SubscriptionService, usage *AccountUsageService) *CustomCodexForecastResetService {
+	s := NewCustomCodexForecastResetService(db, accounts, subscriptions)
+	if usage != nil {
+		s.refresh = usage.probeOpenAICodexSnapshot
+	}
 	s.Start()
 	return s
 }

@@ -267,6 +267,26 @@ export default {
         saved: 'User-Agent 限制设置已保存',
         saveFailed: '保存 User-Agent 限制设置失败'
       },
+      codexAutoReset: {
+        title: 'Codex 自动重置',
+        description: '每小时查询 codex-reset.com/api/forecast 的上次重置时间；发现时间变化后刷新关联的 OpenAI OAuth 账号，确认实际重置后清零其订阅分组的日、周、月用量。',
+        hint: '只会处理启用后新出现的上次重置时间；首次开启会尝试处理 24 小时内的最近一次重置，更早的记录仅作为基线。每个重置时间和订阅只执行一次，后续小时不会重复清零；未确认重置或刷新失败的账号会在 24 小时内按小时重试。',
+        enabled: '启用 Codex 自动重置',
+        enabledHint: '开启后后台每小时检查一次 /api/forecast，默认关闭。',
+        lastResetAt: '已记录的上次重置时间',
+        lastCheckedAt: '最近查询时间',
+        nextCheckAt: '下次查询时间',
+        lastResult: '最近执行结果',
+        lastError: '最近查询错误',
+        disabled: '未启用',
+        baselineRecorded: '已记录历史重置时间作为基线',
+        resultSummary: '确认 {confirmed} 个账号，待确认 {pending} 个，清零 {reset} 个订阅',
+        runNow: '立即检查',
+        runTriggered: '已触发检查',
+        saved: 'Codex 自动重置设置已保存',
+        saveFailed: '保存 Codex 自动重置设置失败',
+        loadFailed: '加载 Codex 自动重置设置失败'
+      },
       turnstile: {
         title: 'Cloudflare Turnstile',
         description: '登录和注册的机器人防护',

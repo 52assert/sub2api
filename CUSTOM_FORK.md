@@ -142,6 +142,16 @@ docker exec sub2api /usr/local/bin/codex-test-sandbox --check
 
 迁移 `248_custom_account_action_schedules.sql` 保存计划、执行记录及订阅重置操作回执。同一次计划执行最多尝试一次；耗卡前持久化固定卡及兑换 ID，未知结果暂停待检查。重启后不重发未完成的用卡，错过超过十分钟的执行记为跳过，重复任务直接排到后续时间。执行记录与订阅审计保留执行操作及保存计划的管理员，暂停、删除或编辑正在执行的计划会被拒绝。
 
+## Codex 自动重置（codex-reset.com）
+
+系统设置 → 功能开关 → **Codex 自动重置**。默认关闭，启用后每小时查询一次 `https://codex-reset.com/api/forecast` 的 `last_reset_at`，持久化到 `custom_codex_forecast_reset_state`。首次开启会尝试处理 24 小时内最近一次重置，更早的时间只作为基线。
+
+发现新的重置时间后，后台会为绑定订阅分组且包含有效订阅的活跃 OpenAI OAuth 主账号逐个调用与列表「查询」相同的主动额度探测，要求拿到探测后的新鲜周窗口：公告前有高用量基线且出现明确下降，或新周窗口起点接近本次重置且用量较低时才认为确实重置。未确认或刷新失败的账号按小时重试，最多 24 小时；新重置会取代尚未完成的旧事件。
+
+确认重置后，在事务中清零该账号所绑定订阅分组的全部有效用户订阅的日、周、月已用额度并重置对应窗口起点；过期、未开始、撤销或非订阅分组不处理。`custom_codex_forecast_reset_events/accounts` 记录事件与每个账号的确认状态，订阅金额变化同时写入 `custom_codex_reset_actions`（`source='forecast'`，含月额度前后值）作为幂等凭证；同一重置时间和同一订阅只执行一次，后续小时不会重复清零。若同一事件已由原有官方联动重置过日/周额度，则只补清月额度；原有官方联动也会在发现该重置后的 forecast 操作时跳过，避免重复清零。账号刷新、确认与金额写入失败会保留待处理状态并继续按小时重试，不会丢失已成功的账号。
+
+迁移 `254_custom_codex_forecast_auto_reset.sql` 新增状态、事件、账号确认和额度快照表，并为 `custom_codex_reset_actions` 增加 `forecast` 来源与月额度前后值列。
+
 ## Codex 官方重置联动用户订阅
 
 账号管理 → OpenAI OAuth 主账号操作菜单 → **重置关联订阅**。

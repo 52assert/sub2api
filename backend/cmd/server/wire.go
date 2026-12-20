@@ -134,6 +134,7 @@ func provideCleanup(
 	auditLog *service.AuditLogService,
 	openAIAutoReset *service.OpenAIQuotaAutoResetService,
 	customCodexReset *service.CustomCodexResetService,
+	codexForecastReset *service.CustomCodexForecastResetService,
 	accountSchedules *service.CustomAccountScheduleService,
 	promptAudit *securityaudit.PromptService,
 	pluginManager *service.PluginManager,
@@ -152,6 +153,12 @@ func provideCleanup(
 			{"CustomAccountScheduleService", func() error { accountSchedules.Stop(); return nil }},
 			{"IntelligenceTestService", func() error { intelligenceTests.Stop(); return nil }},
 			{"CustomCodexResetService", func() error { customCodexReset.Stop(); return nil }},
+			{"CustomCodexForecastResetService", func() error {
+				if codexForecastReset != nil {
+					codexForecastReset.Stop()
+				}
+				return nil
+			}},
 			{"DigestSessionStore", func() error {
 				if digestSessions != nil {
 					digestSessions.Close()

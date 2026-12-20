@@ -267,6 +267,26 @@ export default {
         saved: 'User-Agent limit settings saved',
         saveFailed: 'Failed to save User-Agent limit settings'
       },
+      codexAutoReset: {
+        title: 'Codex Auto Reset',
+        description: 'Every hour, query the last reset time from codex-reset.com/api/forecast. When it changes, refresh linked OpenAI OAuth accounts and, after confirming the reset, clear daily, weekly and monthly usage for their subscription groups.',
+        hint: 'Only new last-reset times are handled after activation. Enabling first tries a reset within the last 24 hours; older history is only recorded as a baseline. Each reset time and subscription is applied once, so later hours never reset again; unconfirmed or failed accounts retry hourly for up to 24 hours.',
+        enabled: 'Enable Codex auto reset',
+        enabledHint: 'Runs a background check of /api/forecast every hour. Disabled by default.',
+        lastResetAt: 'Recorded last reset time',
+        lastCheckedAt: 'Last checked',
+        nextCheckAt: 'Next check',
+        lastResult: 'Last result',
+        lastError: 'Last query error',
+        disabled: 'Disabled',
+        baselineRecorded: 'Recorded historical reset time as baseline',
+        resultSummary: '{confirmed} accounts confirmed, {pending} pending, {reset} subscriptions reset',
+        runNow: 'Check now',
+        runTriggered: 'Check triggered',
+        saved: 'Codex auto reset settings saved',
+        saveFailed: 'Failed to save Codex auto reset settings',
+        loadFailed: 'Failed to load Codex auto reset settings'
+      },
       turnstile: {
         title: 'Cloudflare Turnstile',
         description: 'Bot protection for login and registration',

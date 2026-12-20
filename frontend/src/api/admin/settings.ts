@@ -9,11 +9,26 @@ import {
   updateUserAgentLimitSettings,
   type UserAgentLimitSettings,
 } from "./userAgentLimit";
+import {
+  getCodexAutoResetSettings,
+  updateCodexAutoResetSettings,
+  runCodexAutoResetNow,
+  type CodexAutoResetState,
+  type CodexAutoResetSummary,
+} from "./codexAutoReset";
 
 export {
   getUserAgentLimitSettings,
   updateUserAgentLimitSettings,
   type UserAgentLimitSettings,
+};
+
+export {
+  getCodexAutoResetSettings,
+  updateCodexAutoResetSettings,
+  runCodexAutoResetNow,
+  type CodexAutoResetState,
+  type CodexAutoResetSummary,
 };
 import { listPlatformIds } from "@/constants/platformCatalog";
 import type {
@@ -1672,6 +1687,9 @@ export const settingsAPI = {
   updatePanelRateLimitSettings,
   getUserAgentLimitSettings,
   updateUserAgentLimitSettings,
+  getCodexAutoResetSettings,
+  updateCodexAutoResetSettings,
+  runCodexAutoResetNow,
   getStreamTimeoutSettings,
   updateStreamTimeoutSettings,
   getRectifierSettings,

@@ -104,6 +104,7 @@ func TestProvideCleanup_WithMinimalDependencies_NoPanic(t *testing.T) {
 		nil, // auditLog
 		nil, // openAIAutoReset
 		nil, // customCodexReset
+		nil, // codexForecastReset
 		service.NewCustomAccountScheduleService(nil, nil, nil, nil, nil, "UTC"),
 		nil, // promptAudit
 		nil, // pluginManager
