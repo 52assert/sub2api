@@ -433,13 +433,16 @@ func (s *OpenAIQuotaService) ResetCreditTargeted(ctx context.Context, accountID 
 
 // ResetCreditTargetedForSchedule pins redemption to the upstream identity
 // approved in the saved plan, including identity changes during a quota query.
+// Scheduled card actions and subscriber votes are explicitly authorized by
+// their own persisted workflows, so they do not depend on the official
+// automatic-reset opt-in; active/schedulable account checks still apply.
 func (s *OpenAIQuotaService) ResetCreditTargetedForSchedule(ctx context.Context, accountID int64, creditID, redeemRequestID, expectedIdentity string) (*OpenAIQuotaResetResult, error) {
 	creditID = strings.TrimSpace(creditID)
 	redeemRequestID = strings.TrimSpace(redeemRequestID)
 	if creditID == "" || redeemRequestID == "" || expectedIdentity == "" {
 		return nil, infraerrors.New(http.StatusBadRequest, "OPENAI_QUOTA_TARGETED_RESET_INVALID", "A card, request ID and approved identity are required")
 	}
-	return s.resetCredit(ctx, accountID, creditID, redeemRequestID, true, expectedIdentity)
+	return s.resetCredit(withCustomResetCreditAuthorization(ctx), accountID, creditID, redeemRequestID, true, expectedIdentity)
 }
 
 // ResetCreditWithRequestID consumes an available reset credit without a pinned credit_id
@@ -516,6 +519,18 @@ func (s *OpenAIQuotaService) resetCredit(ctx context.Context, accountID int64, c
 		body := map[string]string{"redeem_request_id": redeemRequestID}
 		if creditID != "" {
 			body["credit_id"] = creditID
+		}
+		if targeted {
+			// Credentials and agent tasks may take time to prepare. Recheck the
+			// parent's opt-in before every automatic attempt, including retries.
+			account, err := s.accountRepo.GetByID(callCtx, accountID)
+			if err != nil {
+				return nil, fmt.Errorf("recheck automatic reset configuration: %w", err)
+			}
+			customAuthorized := isCustomResetCreditAuthorized(callCtx)
+			if !account.IsActive() || !account.Schedulable || (!customAuthorized && !ResolveOpenAIAutoResetCreditConfig(account).Enabled) {
+				return nil, infraerrors.Conflict("OPENAI_AUTO_RESET_DISABLED", "automatic credit reset is no longer enabled for this account")
+			}
 		}
 		resp, err := client.R().
 			SetContext(callCtx).
@@ -870,4 +885,24 @@ func mapUpstreamStatus(status int) int {
 	default:
 		return http.StatusBadGateway
 	}
+}
+
+type customResetCreditContextKey struct{}
+
+// withCustomResetCreditAuthorization marks reset-card attempts that were
+// explicitly authorized by a persisted custom workflow (account schedule or
+// subscriber vote), rather than the official automatic-reset opt-in.
+func withCustomResetCreditAuthorization(ctx context.Context) context.Context {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	return context.WithValue(ctx, customResetCreditContextKey{}, true)
+}
+
+func isCustomResetCreditAuthorized(ctx context.Context) bool {
+	if ctx == nil {
+		return false
+	}
+	value, _ := ctx.Value(customResetCreditContextKey{}).(bool)
+	return value
 }
