@@ -28,7 +28,7 @@ func (r *scheduledQuotaRebindingAccounts) GetByID(context.Context, int64) (*Acco
 }
 
 func scheduledQuotaTestAccount(identity string) *Account {
-	return &Account{ID: 100, Platform: PlatformOpenAI, Type: AccountTypeOAuth, Status: StatusActive,
+	return &Account{ID: 100, Platform: PlatformOpenAI, Type: AccountTypeOAuth, Status: StatusActive, Schedulable: true,
 		Credentials: map[string]any{"chatgpt_account_id": identity}}
 }
 

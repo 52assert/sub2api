@@ -716,15 +716,16 @@ func (s *CustomSubscriberResetVoteService) executeTriggeredRound(
 	targetedCardID := ""
 	var resetRes *OpenAIQuotaResetResult
 	var resetErr error
+	resetCtx := withCustomResetCreditAuthorization(ctx)
 	if len(usage.autoResetCandidates) > 0 {
 		candidate, cardErr := selectCustomAccountScheduleCard(usage, s.now().UTC())
 		if cardErr != nil {
 			return failRound("no_credit", "pending", "NO_RESET_CARD", cardErr.Error(), "", 0)
 		}
 		targetedCardID = strings.TrimSpace(candidate.ID)
-		resetRes, resetErr = s.quota.ResetCreditTargeted(ctx, round.AccountID, candidate.ID, round.RequestID)
+		resetRes, resetErr = s.quota.ResetCreditTargeted(resetCtx, round.AccountID, candidate.ID, round.RequestID)
 	} else {
-		resetRes, resetErr = s.quota.ResetCreditWithRequestID(ctx, round.AccountID, round.RequestID)
+		resetRes, resetErr = s.quota.ResetCreditWithRequestID(resetCtx, round.AccountID, round.RequestID)
 	}
 
 	var reconciledUsage *OpenAIQuotaUsage
