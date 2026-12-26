@@ -567,6 +567,10 @@ function mountView() {
         ProxySelector: true,
         ImageUpload: ImageUploadStub,
         BackupSettings: true,
+        // These custom cards fetch their own settings via @/api/admin; they are
+        // covered by dedicated specs and should not leak network errors here.
+        UserAgentLimitCard: true,
+        CodexAutoResetCard: true,
       },
     },
   });
