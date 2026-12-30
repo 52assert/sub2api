@@ -211,20 +211,17 @@ func (r *intelligenceTestRepository) WithScheduleLock(ctx context.Context, fn fu
 }
 
 func (r *intelligenceTestRepository) ListAdminTargets(ctx context.Context, since time.Time) ([]service.IntelligenceTestAdminTargetRow, error) {
+	_ = since
 	rows, err := r.db.QueryContext(ctx, `SELECT
 a.id, a.name, a.platform, a.type, a.status, a.schedulable, (a.proxy_id IS NOT NULL), st.next_run_at
 FROM accounts a
 LEFT JOIN custom_intelligence_test_schedule_state st
   ON st.account_id = a.id AND st.probe_type = 'dingdong'
 WHERE a.deleted_at IS NULL
-  AND (
-    (a.platform = 'openai' AND a.type IN ('oauth', 'apikey'))
-    OR EXISTS (
-      SELECT 1 FROM intelligence_tests t
-      WHERE t.account_id = a.id AND (t.status IN ('queued', 'running') OR t.created_at >= $1)
-    )
-  )
-ORDER BY a.id ASC`, since.UTC())
+  AND a.parent_account_id IS NULL
+  AND a.platform = 'openai'
+  AND a.type IN ('oauth', 'apikey')
+ORDER BY a.id ASC`)
 	if err != nil {
 		return nil, err
 	}

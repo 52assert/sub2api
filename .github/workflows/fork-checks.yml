@@ -58,11 +58,11 @@ jobs:
           echo "backend=$backend frontend=$frontend"
           if [ -f /tmp/changed-files.txt ]; then sed -n '1,50p' /tmp/changed-files.txt; fi
 
-  backend:
+  backend-unit:
     needs: changes
     if: needs.changes.outputs.backend == 'true'
     runs-on: ubuntu-latest
-    timeout-minutes: 40
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v6
         with:
@@ -72,9 +72,26 @@ jobs:
         with:
           go-version-file: backend/go.mod
           cache-dependency-path: backend/go.sum
-      - run: make test-unit test-integration
+      - run: make test-unit
         working-directory: backend
-      - run: go build ./cmd/server
+      - run: go build -o /dev/null ./cmd/server
+        working-directory: backend
+
+  backend-integration:
+    needs: changes
+    if: needs.changes.outputs.backend == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: ${{ inputs.ref }}
+          persist-credentials: false
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: backend/go.mod
+          cache-dependency-path: backend/go.sum
+      - run: make test-integration
         working-directory: backend
 
   frontend:

@@ -187,10 +187,14 @@ func TestIntelligenceTestListAndGetMaskForSubscribers(t *testing.T) {
 		{ID: 2, AccountID: 38, AccountName: "Secret Pro200 Hero", Platform: PlatformOpenAI, Status: "succeeded", Output: "ok", Verdict: "pass", ProbeType: "dingdong"},
 		{ID: 3, AccountID: 99, AccountName: "Unbound Pool Alpha", Platform: PlatformOpenAI, Status: "succeeded", Output: "ok", Verdict: "pass", ProbeType: "dingdong"},
 		{ID: 4, AccountID: 100, AccountName: "Unbound Pool Beta", Platform: PlatformOpenAI, Status: "succeeded", Output: "ok", Verdict: "pass", ProbeType: "dingdong"},
+		{ID: 5, AccountID: 999, AccountName: "Deleted Pro200 Milo", Platform: PlatformOpenAI, Status: "succeeded", Output: "ok", Verdict: "pass", ProbeType: "dingdong"},
 	}
 	repo.adminRows = []IntelligenceTestAdminTargetRow{
 		{AccountID: 37, AccountName: "Secret Pro200 Event", Platform: PlatformOpenAI, AccountType: AccountTypeOAuth, Status: StatusActive, Schedulable: true, HasProxy: true, GroupNames: []string{"GPT Pro20x Event"}},
 		{AccountID: 38, AccountName: "Secret Pro200 Hero", Platform: PlatformOpenAI, AccountType: AccountTypeOAuth, Status: StatusActive, Schedulable: true, HasProxy: true, GroupNames: []string{"GPT Pro20x Hero"}},
+		{AccountID: 41, AccountName: "No Proxy Live", Platform: PlatformOpenAI, AccountType: AccountTypeOAuth, Status: StatusActive, Schedulable: true, HasProxy: false},
+		{AccountID: 99, AccountName: "Unbound Pool Alpha", Platform: PlatformOpenAI, AccountType: AccountTypeOAuth, Status: StatusActive, Schedulable: true, HasProxy: true, GroupNames: []string{"Team Pool"}},
+		{AccountID: 100, AccountName: "Unbound Pool Beta", Platform: PlatformOpenAI, AccountType: AccountTypeOAuth, Status: StatusActive, Schedulable: true, HasProxy: true, GroupNames: []string{"Team Pool"}},
 	}
 	// Subscriber has group 9 (1 account: 37) and group 10 (2 accounts: 99, 100). Account 38 is NOT subscribed.
 	repo.subRows = []IntelligenceTestSubscriberTargetRow{
@@ -202,14 +206,23 @@ func TestIntelligenceTestListAndGetMaskForSubscribers(t *testing.T) {
 	svc := NewIntelligenceTestService(repo, intelligenceAccountMap{}, &intelligenceTestGeneratorStub{})
 	t.Cleanup(svc.Stop)
 
-	// Admin sees raw names and account_id on targets.
+	// Admin sees raw names and account_id on live targets only, and deleted accounts are omitted.
 	adminRes, err := svc.ListForViewer(context.Background(), IntelligenceTestViewer{UserID: 1, IsAdmin: true})
 	require.NoError(t, err)
 	require.True(t, adminRes.IsAdmin)
 	require.Equal(t, 72, adminRes.RetentionHours)
 	require.Len(t, adminRes.Items, 4)
+	require.Len(t, adminRes.Targets, 5)
 	require.Equal(t, int64(37), adminRes.Targets[0].AccountID)
 	require.Equal(t, "Secret Pro200 Event", adminRes.Targets[0].DisplayName)
+	require.True(t, adminRes.Targets[0].Eligible)
+	require.Equal(t, int64(41), adminRes.Targets[2].AccountID)
+	require.False(t, adminRes.Targets[2].Eligible)
+	adminJSON, err := json.Marshal(adminRes)
+	require.NoError(t, err)
+	require.Contains(t, string(adminJSON), `"eligible":false`)
+	require.NotContains(t, string(adminJSON), "Deleted Pro200 Milo")
+	require.NotContains(t, string(adminJSON), "account:999")
 
 	// Subscriber sees only accounts 37, 99, 100 with group-name masking and NO raw account name or account_id.
 	subRes, err := svc.ListForViewer(context.Background(), IntelligenceTestViewer{UserID: 42, IsAdmin: false})
