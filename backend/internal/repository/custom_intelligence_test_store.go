@@ -7,7 +7,6 @@ import (
 	"errors"
 	"time"
 
-	"github.com/Wei-Shaw/sub2api/internal/domain"
 	"github.com/Wei-Shaw/sub2api/internal/service"
 	"github.com/lib/pq"
 )
@@ -228,86 +227,11 @@ ORDER BY a.id ASC`)
 	defer func() { _ = rows.Close() }()
 
 	result := make([]service.IntelligenceTestAdminTargetRow, 0)
-	indexByID := make(map[int64]int)
-	accountIDs := make([]int64, 0)
 	for rows.Next() {
 		var row service.IntelligenceTestAdminTargetRow
 		var nextRun sql.NullTime
 		if scanErr := rows.Scan(&row.AccountID, &row.AccountName, &row.Platform, &row.AccountType, &row.Status, &row.Schedulable, &row.HasProxy, &nextRun); scanErr != nil {
 			return nil, scanErr
-		}
-		if nextRun.Valid {
-			t := nextRun.Time
-			row.NextRunAt = &t
-		}
-		indexByID[row.AccountID] = len(result)
-		accountIDs = append(accountIDs, row.AccountID)
-		result = append(result, row)
-	}
-	if err = rows.Err(); err != nil {
-		return nil, err
-	}
-	if len(accountIDs) == 0 {
-		return result, nil
-	}
-
-	groupRows, err := r.db.QueryContext(ctx, `SELECT ag.account_id, g.name
-FROM account_groups ag
-JOIN groups g ON g.id = ag.group_id AND g.deleted_at IS NULL
-WHERE ag.account_id = ANY($1)
-ORDER BY ag.account_id ASC, g.id ASC`, pq.Array(accountIDs))
-	if err != nil {
-		return nil, err
-	}
-	defer func() { _ = groupRows.Close() }()
-	for groupRows.Next() {
-		var accID int64
-		var groupName string
-		if scanErr := groupRows.Scan(&accID, &groupName); scanErr != nil {
-			return nil, scanErr
-		}
-		if idx, ok := indexByID[accID]; ok {
-			result[idx].GroupNames = append(result[idx].GroupNames, groupName)
-		}
-	}
-	return result, groupRows.Err()
-}
-
-func (r *intelligenceTestRepository) ListSubscriberTargets(ctx context.Context, userID int64, acceptLang string) ([]service.IntelligenceTestSubscriberTargetRow, error) {
-	rows, err := r.db.QueryContext(ctx, `SELECT
-g.id, g.name, COALESCE(g.i18n, '{}'::jsonb), ag.account_id, a.platform, a.status, a.schedulable, st.next_run_at
-FROM user_subscriptions us
-JOIN groups g ON g.id = us.group_id AND g.deleted_at IS NULL
-JOIN account_groups ag ON ag.group_id = g.id
-JOIN accounts a ON a.id = ag.account_id AND a.deleted_at IS NULL
-LEFT JOIN custom_intelligence_test_schedule_state st
-  ON st.account_id = a.id AND st.probe_type = 'dingdong'
-WHERE us.user_id = $1
-  AND us.deleted_at IS NULL
-  AND us.status = 'active'
-  AND us.expires_at > NOW()
-  AND (g.subscription_type IS NULL OR g.subscription_type = '' OR g.subscription_type = 'subscription')
-ORDER BY g.id ASC, ag.priority ASC, ag.account_id ASC`, userID)
-	if err != nil {
-		return nil, err
-	}
-	defer func() { _ = rows.Close() }()
-
-	result := make([]service.IntelligenceTestSubscriberTargetRow, 0)
-	for rows.Next() {
-		var (
-			row     service.IntelligenceTestSubscriberTargetRow
-			i18nRaw []byte
-			nextRun sql.NullTime
-		)
-		if scanErr := rows.Scan(&row.GroupID, &row.GroupName, &i18nRaw, &row.AccountID, &row.Platform, &row.Status, &row.Schedulable, &nextRun); scanErr != nil {
-			return nil, scanErr
-		}
-		if len(i18nRaw) > 0 {
-			var gi18n domain.GroupI18n
-			if jsonErr := json.Unmarshal(i18nRaw, &gi18n); jsonErr == nil {
-				row.GroupName = gi18n.LocalizeName(acceptLang, row.GroupName)
-			}
 		}
 		if nextRun.Valid {
 			t := nextRun.Time

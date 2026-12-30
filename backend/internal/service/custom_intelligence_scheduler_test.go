@@ -18,7 +18,6 @@ type intelligenceExtMemoryRepo struct {
 	settings     IntelligenceTestScheduleSettings
 	states       []IntelligenceTestScheduleState
 	adminRows    []IntelligenceTestAdminTargetRow
-	subRows      []IntelligenceTestSubscriberTargetRow
 	activeJobs   map[string]bool
 	verdictCalls int
 }
@@ -128,11 +127,6 @@ func (r *intelligenceExtMemoryRepo) ListAdminTargets(context.Context, time.Time)
 	defer r.mu.Unlock()
 	return append([]IntelligenceTestAdminTargetRow(nil), r.adminRows...), nil
 }
-func (r *intelligenceExtMemoryRepo) ListSubscriberTargets(context.Context, int64, string) ([]IntelligenceTestSubscriberTargetRow, error) {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	return append([]IntelligenceTestSubscriberTargetRow(nil), r.subRows...), nil
-}
 
 type intelligenceAccountMap struct {
 	AccountRepository
@@ -196,13 +190,6 @@ func TestIntelligenceTestListAndGetMaskForSubscribers(t *testing.T) {
 		{AccountID: 99, AccountName: "Unbound Pool Alpha", Platform: PlatformOpenAI, AccountType: AccountTypeOAuth, Status: StatusActive, Schedulable: true, HasProxy: true, GroupNames: []string{"Team Pool"}},
 		{AccountID: 100, AccountName: "Unbound Pool Beta", Platform: PlatformOpenAI, AccountType: AccountTypeOAuth, Status: StatusActive, Schedulable: true, HasProxy: true, GroupNames: []string{"Team Pool"}},
 	}
-	// Subscriber has group 9 (1 account: 37) and group 10 (2 accounts: 99, 100). Account 38 is NOT subscribed.
-	repo.subRows = []IntelligenceTestSubscriberTargetRow{
-		{GroupID: 9, GroupName: "GPT Pro20x Event", AccountID: 37, Platform: PlatformOpenAI, Status: StatusActive, Schedulable: true},
-		{GroupID: 10, GroupName: "Team Pool", AccountID: 99, Platform: PlatformOpenAI, Status: StatusActive, Schedulable: true},
-		{GroupID: 10, GroupName: "Team Pool", AccountID: 100, Platform: PlatformOpenAI, Status: StatusActive, Schedulable: true},
-	}
-
 	svc := NewIntelligenceTestService(repo, intelligenceAccountMap{}, &intelligenceTestGeneratorStub{})
 	t.Cleanup(svc.Stop)
 
@@ -220,38 +207,44 @@ func TestIntelligenceTestListAndGetMaskForSubscribers(t *testing.T) {
 	require.False(t, adminRes.Targets[2].Eligible)
 	adminJSON, err := json.Marshal(adminRes)
 	require.NoError(t, err)
+	require.Contains(t, string(adminJSON), `"account_id"`)
 	require.Contains(t, string(adminJSON), `"eligible":false`)
 	require.NotContains(t, string(adminJSON), "Deleted Pro200 Milo")
 	require.NotContains(t, string(adminJSON), "account:999")
 
-	// Subscriber sees only accounts 37, 99, 100 with group-name masking and NO raw account name or account_id.
+	// Regular users see the same live accounts by name without group masking or internal account IDs.
 	subRes, err := svc.ListForViewer(context.Background(), IntelligenceTestViewer{UserID: 42, IsAdmin: false})
 	require.NoError(t, err)
 	require.False(t, subRes.IsAdmin)
-	require.Len(t, subRes.Targets, 3)
-	require.Equal(t, "GPT Pro20x Event", subRes.Targets[0].DisplayName)
-	require.Equal(t, "Team Pool #1", subRes.Targets[1].DisplayName)
-	require.Equal(t, "Team Pool #2", subRes.Targets[2].DisplayName)
-	require.Len(t, subRes.Items, 3)
+	require.Len(t, subRes.Targets, 5)
+	require.Len(t, subRes.Items, 4)
+	require.Equal(t, "Secret Pro200 Event", subRes.Targets[0].DisplayName)
+	require.Equal(t, "Secret Pro200 Hero", subRes.Targets[1].DisplayName)
+	require.Equal(t, "Unbound Pool Alpha", subRes.Targets[3].DisplayName)
+	require.Equal(t, "Unbound Pool Beta", subRes.Targets[4].DisplayName)
+	require.Zero(t, subRes.Targets[0].AccountID)
 
 	rawJSON, err := json.Marshal(subRes)
 	require.NoError(t, err)
-	for _, secret := range []string{"Secret Pro200 Event", "Secret Pro200 Hero", "Unbound Pool Alpha", "Unbound Pool Beta", `"account_id"`} {
-		require.NotContains(t, string(rawJSON), secret)
-	}
-	require.Contains(t, string(rawJSON), "GPT Pro20x Event")
-	require.Contains(t, string(rawJSON), "Team Pool #1")
-	require.Contains(t, string(rawJSON), "Team Pool #2")
+	require.NotContains(t, string(rawJSON), `"account_id"`)
+	require.NotContains(t, string(rawJSON), "Deleted Pro200 Milo")
+	require.NotContains(t, string(rawJSON), "account:999")
+	require.Contains(t, string(rawJSON), "Secret Pro200 Event")
+	require.Contains(t, string(rawJSON), "Secret Pro200 Hero")
 
-	// Cross-group access is denied with 404.
-	_, err = svc.GetByIDForViewer(context.Background(), 2, IntelligenceTestViewer{UserID: 42, IsAdmin: false})
-	require.ErrorIs(t, err, ErrIntelligenceTestNotFound)
-
-	// Authorized detail is masked.
-	detail, err := svc.GetByIDForViewer(context.Background(), 1, IntelligenceTestViewer{UserID: 42, IsAdmin: false})
+	// Regular users can read live records directly by account name, while deleted records return 404.
+	detail1, err := svc.GetByIDForViewer(context.Background(), 1, IntelligenceTestViewer{UserID: 42, IsAdmin: false})
 	require.NoError(t, err)
-	require.Equal(t, "GPT Pro20x Event", detail.AccountName)
-	require.Equal(t, "GPT Pro20x Event", detail.DisplayName)
+	require.Equal(t, "Secret Pro200 Event", detail1.AccountName)
+	require.Equal(t, "Secret Pro200 Event", detail1.DisplayName)
+
+	detail2, err := svc.GetByIDForViewer(context.Background(), 2, IntelligenceTestViewer{UserID: 42, IsAdmin: false})
+	require.NoError(t, err)
+	require.Equal(t, "Secret Pro200 Hero", detail2.AccountName)
+	require.Equal(t, "Secret Pro200 Hero", detail2.DisplayName)
+
+	_, err = svc.GetByIDForViewer(context.Background(), 5, IntelligenceTestViewer{UserID: 42, IsAdmin: false})
+	require.ErrorIs(t, err, ErrIntelligenceTestNotFound)
 }
 
 func TestIntelligenceTestSchedulerTickEnqueuesDueAndSkipsActive(t *testing.T) {
