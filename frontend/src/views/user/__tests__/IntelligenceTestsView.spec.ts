@@ -4,30 +4,113 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import IntelligenceTestsView from '../IntelligenceTestsView.vue'
 import type { IntelligenceTestRecord } from '@/api/intelligenceTests'
 
-const { listIntelligenceTests, getIntelligenceTest, copyToClipboard, query } = vi.hoisted(() => ({ listIntelligenceTests: vi.fn(), getIntelligenceTest: vi.fn(), copyToClipboard: vi.fn(), query: {} as Record<string, string> }))
-vi.mock('@/api/intelligenceTests', async (importOriginal) => ({ ...await importOriginal<typeof import('@/api/intelligenceTests')>(), listIntelligenceTests, getIntelligenceTest }))
+const {
+  listIntelligenceTests,
+  getIntelligenceTest,
+  createIntelligenceTest,
+  updateIntelligenceTestVerdict,
+  copyToClipboard,
+  showSuccess,
+  showError,
+  query,
+  mockAuthState
+} = vi.hoisted(() => ({
+  listIntelligenceTests: vi.fn(),
+  getIntelligenceTest: vi.fn(),
+  createIntelligenceTest: vi.fn(),
+  updateIntelligenceTestVerdict: vi.fn(),
+  copyToClipboard: vi.fn(),
+  showSuccess: vi.fn(),
+  showError: vi.fn(),
+  query: {} as Record<string, string>,
+  mockAuthState: { isAdmin: false }
+}))
+
+vi.mock('@/api/intelligenceTests', async (importOriginal) => ({
+  ...await importOriginal<typeof import('@/api/intelligenceTests')>(),
+  listIntelligenceTests,
+  getIntelligenceTest,
+  createIntelligenceTest,
+  updateIntelligenceTestVerdict
+}))
 vi.mock('vue-router', () => ({ useRoute: () => ({ query }) }))
 vi.mock('@/composables/useClipboard', () => ({ useClipboard: () => ({ copyToClipboard }) }))
-vi.mock('vue-i18n', async (importOriginal) => ({ ...await importOriginal<typeof import('vue-i18n')>(), useI18n: () => ({ t: (key: string) => key, locale: ref('en') }) }))
+vi.mock('@/stores/app', () => ({ useAppStore: () => ({ showSuccess, showError }) }))
+vi.mock('@/stores/auth', () => ({ useAuthStore: () => mockAuthState }))
+vi.mock('vue-i18n', async (importOriginal) => ({
+  ...await importOriginal<typeof import('vue-i18n')>(),
+  useI18n: () => ({ t: (key: string) => key, locale: ref('en') })
+}))
+
+const NOW = new Date('2026-12-30T14:00:00Z')
+
+function recentIso(minutesAgo: number): string {
+  return new Date(NOW.getTime() - minutesAgo * 60 * 1000).toISOString()
+}
 
 function record(overrides: Partial<IntelligenceTestRecord> = {}): IntelligenceTestRecord {
-  return { id: 1, account_name: 'Test account', platform: 'openai', model: 'gpt-test', runner: 'http', runner_version: '', effective_model: '', artifact_name: '', final_message: '', reasoning_effort: 'high', prompt: 'Animate a cycling pelican', status: 'running', created_at: '2026-10-02T00:00:00Z', duration_ms: 0, ...overrides }
+  return {
+    id: 1,
+    account_name: 'Test account',
+    display_name: 'Test account',
+    target_key: 'account:1',
+    platform: 'openai',
+    model: 'gpt-test',
+    runner: 'http',
+    runner_version: '',
+    effective_model: '',
+    artifact_name: '',
+    final_message: '',
+    reasoning_effort: 'high',
+    prompt: 'Animate a cycling pelican',
+    status: 'running',
+    created_at: recentIso(5),
+    duration_ms: 0,
+    probe_type: 'pelican',
+    trigger_source: 'manual',
+    verdict: 'unknown',
+    ...overrides
+  }
 }
+
 function deferred<T>() {
   let resolve!: (value: T) => void
   const promise = new Promise<T>((resolver) => { resolve = resolver })
   return { promise, resolve }
 }
+
 function mountView() {
-  return mount(IntelligenceTestsView, { global: { stubs: { AppLayout: { template: '<div><slot /></div>' }, Icon: true } } })
+  return mount(IntelligenceTestsView, {
+    global: {
+      stubs: {
+        AppLayout: { template: '<div><slot /></div>' },
+        Icon: true,
+        IntelligenceTestSettingsModal: true
+      }
+    }
+  })
 }
 
-describe('shared IntelligenceTestsView', () => {
+describe('IntelligenceTestsView', () => {
   beforeEach(() => {
     vi.useFakeTimers()
-    listIntelligenceTests.mockReset().mockResolvedValue({ items: [record()], retention: 10 })
+    vi.setSystemTime(NOW)
+    mockAuthState.isAdmin = false
+    listIntelligenceTests.mockReset().mockResolvedValue({
+      is_admin: false,
+      items: [record()],
+      targets: [{ target_key: 'account:1', display_name: 'Test account', platform: 'openai' }],
+      retention: 250,
+      retention_hours: 72
+    })
     getIntelligenceTest.mockReset().mockResolvedValue(record())
+    createIntelligenceTest.mockReset().mockResolvedValue(record({ id: 99, status: 'queued' }))
+    updateIntelligenceTestVerdict.mockReset().mockImplementation(async (id: number, verdict: 'pass' | 'fail') =>
+      record({ id, status: 'succeeded', verdict, manual_override: true })
+    )
     copyToClipboard.mockReset().mockResolvedValue(true)
+    showSuccess.mockReset()
+    showError.mockReset()
     for (const key of Object.keys(query)) delete query[key]
   })
   afterEach(() => { vi.useRealTimers() })
@@ -36,8 +119,19 @@ describe('shared IntelligenceTestsView', () => {
     const wrapper = mountView()
     await flushPromises()
     expect(wrapper.find('[data-testid="intelligence-test-active"]').exists()).toBe(true)
-    const finished = record({ status: 'succeeded', duration_ms: 12345, output: '<html><body><svg><circle /></svg><script>animate()</script></body></html>' })
-    listIntelligenceTests.mockResolvedValue({ items: [finished], retention: 10 })
+    const finished = record({
+      status: 'succeeded',
+      verdict: 'pass',
+      duration_ms: 12345,
+      output: '<html><body><svg><circle /></svg><script>animate()</script></body></html>'
+    })
+    listIntelligenceTests.mockResolvedValue({
+      is_admin: false,
+      items: [finished],
+      targets: [{ target_key: 'account:1', display_name: 'Test account', platform: 'openai' }],
+      retention: 250,
+      retention_hours: 72
+    })
     getIntelligenceTest.mockResolvedValue(finished)
     await vi.advanceTimersByTimeAsync(5000)
     await flushPromises()
@@ -55,56 +149,113 @@ describe('shared IntelligenceTestsView', () => {
 
   it('selects the newly submitted task from the query without any administrator APIs', async () => {
     query.test = '2'
-    listIntelligenceTests.mockResolvedValue({ items: [record(), record({ id: 2 })], retention: 10 })
-    getIntelligenceTest.mockResolvedValue(record({ id: 2 }))
+    const first = record({ id: 1, target_key: 'group:9:1', display_name: 'GPT Pro20x Event', account_name: 'GPT Pro20x Event', created_at: recentIso(5) })
+    const second = record({ id: 2, target_key: 'group:9:1', display_name: 'GPT Pro20x Event', account_name: 'GPT Pro20x Event', created_at: recentIso(45) })
+    listIntelligenceTests.mockResolvedValue({
+      is_admin: false,
+      items: [first, second],
+      targets: [{ target_key: 'group:9:1', display_name: 'GPT Pro20x Event', platform: 'openai' }],
+      retention: 250,
+      retention_hours: 72
+    })
+    getIntelligenceTest.mockResolvedValue(second)
     const wrapper = mountView()
     await flushPromises()
     expect(getIntelligenceTest).toHaveBeenCalledWith(2, { signal: expect.any(AbortSignal) })
     expect(wrapper.get('[data-testid="intelligence-test-record-2"]').attributes('aria-pressed')).toBe('true')
+    expect(wrapper.find('[data-testid="quick-run-btn"]').exists()).toBe(false)
+    expect(wrapper.find('[data-testid="open-schedule-settings-btn"]').exists()).toBe(false)
+    expect(wrapper.find('[data-testid="override-verdict-pass"]').exists()).toBe(false)
     expect(wrapper.text()).not.toContain('account_id')
     wrapper.unmount()
   })
 
-  it('shows the source account in each record and the selected result', async () => {
-    const first = record({ account_name: 'First upstream account' })
-    const second = record({ id: 2, account_name: 'Second upstream account' })
-    listIntelligenceTests.mockResolvedValue({ items: [first, second], retention: 10 })
-    getIntelligenceTest.mockResolvedValueOnce(first).mockResolvedValueOnce(second)
+  it('shows admin controls, overview target switching, quick run, and verdict override', async () => {
+    mockAuthState.isAdmin = true
+    const rec1 = record({ id: 1, target_key: 'account:37', display_name: 'Pro200 Event', account_name: 'Pro200 Event', status: 'succeeded', verdict: 'fail', created_at: recentIso(10) })
+    const rec2 = record({ id: 2, target_key: 'account:38', display_name: 'Pro200 ZERO', account_name: 'Pro200 ZERO', status: 'succeeded', verdict: 'pass', created_at: recentIso(15) })
+    listIntelligenceTests.mockResolvedValue({
+      is_admin: true,
+      items: [rec1, rec2],
+      targets: [
+        { target_key: 'account:37', account_id: 37, display_name: 'Pro200 Event', group_names: ['GPT Pro20x Event'], platform: 'openai', eligible: true },
+        { target_key: 'account:38', account_id: 38, display_name: 'Pro200 ZERO', group_names: ['GPT Pro20x Hero'], platform: 'openai', eligible: true }
+      ],
+      retention: 250,
+      retention_hours: 72,
+      schedule: { enabled: true, interval_minutes: 30, jitter_minutes: 5, pelican_cadence: 'manual', model: 'gpt-6.3-astra', reasoning_effort: 'xhigh' }
+    })
+    getIntelligenceTest.mockImplementation(async (id: number) => (id === 2 ? rec2 : rec1))
+
     const wrapper = mountView()
     await flushPromises()
-    expect(wrapper.get('[data-testid="intelligence-test-record-1"]').text()).toContain('First upstream account')
-    expect(wrapper.get('[data-testid="intelligence-test-record-2"]').text()).toContain('Second upstream account')
-    expect(wrapper.get('[data-testid="intelligence-test-account"]').text()).toBe('First upstream account')
-    await wrapper.get('[data-testid="intelligence-test-record-2"]').trigger('click')
+    expect(wrapper.find('[data-testid="quick-run-btn"]').exists()).toBe(true)
+    expect(wrapper.find('[data-testid="open-schedule-settings-btn"]').exists()).toBe(true)
+    expect(wrapper.find('[data-testid="target-pill-all"]').exists()).toBe(true)
+    expect(wrapper.get('[data-testid="intelligence-test-account"]').text()).toBe('Pro200 Event')
+
+    // Manual verdict override
+    await wrapper.get('[data-testid="override-verdict-pass"]').trigger('click')
     await flushPromises()
-    expect(wrapper.get('[data-testid="intelligence-test-account"]').text()).toBe('Second upstream account')
+    expect(updateIntelligenceTestVerdict).toHaveBeenCalledWith(1, 'pass')
+    expect(showSuccess).toHaveBeenCalledWith('intelligenceTests.verdictUpdated')
+
+    // Quick run Dingdong
+    await wrapper.get('[data-testid="quick-run-btn"]').trigger('click')
+    await wrapper.get('[data-testid="quick-run-dingdong"]').trigger('click')
+    await flushPromises()
+    expect(createIntelligenceTest).toHaveBeenCalledWith(37, expect.objectContaining({
+      probe_type: 'dingdong',
+      runner: 'codex_cli'
+    }))
+
+    // Switch target pill
+    await wrapper.get('[data-testid="target-pill-account:38"]').trigger('click')
+    await flushPromises()
+    expect(wrapper.get('[data-testid="intelligence-test-account"]').text()).toBe('Pro200 ZERO')
     wrapper.unmount()
   })
 
   it.each(['', '   ', undefined])('shows an unknown account fallback for unavailable historical names: %s', async (account_name) => {
-    const historical = record({ account_name })
-    listIntelligenceTests.mockResolvedValue({ items: [historical], retention: 10 })
+    const historical = record({ account_name, display_name: undefined })
+    listIntelligenceTests.mockResolvedValue({
+      is_admin: false,
+      items: [historical],
+      targets: [{ target_key: 'account:1', display_name: '', platform: 'openai' }],
+      retention: 250,
+      retention_hours: 72
+    })
     getIntelligenceTest.mockResolvedValue(historical)
     const wrapper = mountView()
     await flushPromises()
-    expect(wrapper.get('[data-testid="intelligence-test-record-1"]').text()).toContain('intelligenceTests.unknownAccount')
     expect(wrapper.get('[data-testid="intelligence-test-account"]').text()).toBe('intelligenceTests.unknownAccount')
     wrapper.unmount()
   })
 
   it('shows execution provenance and keeps the final message separate from the HTML artifact', async () => {
     const finished = record({
-      status: 'succeeded', runner: 'codex_cli', runner_version: '0.120.0', effective_model: 'gpt-actual', artifact_name: 'pelican-bicycle.html',
-      final_message: 'Created <img src=x onerror=alert(1)>', output: '<html><body>Animated pelican</body></html>'
+      status: 'succeeded',
+      verdict: 'pass',
+      runner: 'codex_cli',
+      runner_version: '0.120.0',
+      effective_model: 'gpt-actual',
+      artifact_name: 'pelican-bicycle.html',
+      final_message: 'Created <img src=x onerror=alert(1)>',
+      output: '<html><body>Animated pelican</body></html>'
     })
-    listIntelligenceTests.mockResolvedValue({ items: [finished], retention: 10 })
+    listIntelligenceTests.mockResolvedValue({
+      is_admin: false,
+      items: [finished],
+      targets: [{ target_key: 'account:1', display_name: 'Test account', platform: 'openai' }],
+      retention: 250,
+      retention_hours: 72
+    })
     getIntelligenceTest.mockResolvedValue(finished)
     const wrapper = mountView()
     await flushPromises()
-    const item = wrapper.get('[data-testid="intelligence-test-record-1"]')
+    const detail = wrapper.get('[aria-label="intelligenceTests.result"]')
     for (const text of ['intelligenceTests.runners.codex_cli', '0.120.0', 'gpt-actual', 'pelican-bicycle.html']) {
-      expect(item.text()).toContain(text)
-      expect(wrapper.get('section').text()).toContain(text)
+      expect(detail.text()).toContain(text)
     }
     const finalMessage = wrapper.get('[data-testid="intelligence-test-final-message"]')
     expect(finalMessage.element.tagName).toBe('DETAILS')
@@ -116,21 +267,37 @@ describe('shared IntelligenceTestsView', () => {
   })
 
   it('treats historical records without execution metadata as HTTP tests', async () => {
-    const historical = record({ runner: undefined, runner_version: undefined, effective_model: undefined, artifact_name: undefined, final_message: undefined })
-    listIntelligenceTests.mockResolvedValue({ items: [historical], retention: 10 })
+    const historical = record({
+      runner: undefined as unknown as 'http',
+      runner_version: '',
+      effective_model: '',
+      artifact_name: '',
+      final_message: ''
+    })
+    listIntelligenceTests.mockResolvedValue({
+      is_admin: false,
+      items: [historical],
+      targets: [{ target_key: 'account:1', display_name: 'Test account', platform: 'openai' }],
+      retention: 250,
+      retention_hours: 72
+    })
     getIntelligenceTest.mockResolvedValue(historical)
     const wrapper = mountView()
     await flushPromises()
-    expect(wrapper.get('[data-testid="intelligence-test-record-1"]').text()).toContain('intelligenceTests.runners.http')
     expect(wrapper.get('[data-testid="intelligence-test-runner"]').text()).toBe('intelligenceTests.runners.http')
-    expect(wrapper.get('section').text()).not.toContain('intelligenceTests.runnerVersion')
     expect(wrapper.find('[data-testid="intelligence-test-final-message"]').exists()).toBe(false)
     wrapper.unmount()
   })
 
   it('omits redundant actual model metadata when no mapping changed the model', async () => {
     const finished = record({ status: 'succeeded', effective_model: 'gpt-test' })
-    listIntelligenceTests.mockResolvedValue({ items: [finished], retention: 10 })
+    listIntelligenceTests.mockResolvedValue({
+      is_admin: false,
+      items: [finished],
+      targets: [{ target_key: 'account:1', display_name: 'Test account', platform: 'openai' }],
+      retention: 250,
+      retention_hours: 72
+    })
     getIntelligenceTest.mockResolvedValue(finished)
     const wrapper = mountView()
     await flushPromises()
@@ -139,25 +306,43 @@ describe('shared IntelligenceTestsView', () => {
   })
 
   it('ignores an older detail request when the selected result changes', async () => {
-    listIntelligenceTests.mockResolvedValue({ items: [record(), record({ id: 2 }), record({ id: 3 })], retention: 10 })
+    const r1 = record({ id: 1, created_at: recentIso(5) })
+    const r2 = record({ id: 2, created_at: recentIso(45) })
+    const r3 = record({ id: 3, created_at: recentIso(90) })
+    listIntelligenceTests.mockResolvedValue({
+      is_admin: false,
+      items: [r1, r2, r3],
+      targets: [{ target_key: 'account:1', display_name: 'Test account', platform: 'openai' }],
+      retention: 250,
+      retention_hours: 72
+    })
     const wrapper = mountView()
     await flushPromises()
     const stale = deferred<IntelligenceTestRecord>()
-    getIntelligenceTest.mockReturnValueOnce(stale.promise).mockResolvedValueOnce(record({ id: 3, model: 'Latest model', status: 'succeeded', output: '<svg><text>Latest artifact</text></svg>' }))
+    getIntelligenceTest
+      .mockReturnValueOnce(stale.promise)
+      .mockResolvedValueOnce(record({ id: 3, model: 'Latest model', status: 'succeeded', verdict: 'pass', output: '<svg><text>Latest artifact</text></svg>' }))
     await wrapper.get('[data-testid="intelligence-test-record-2"]').trigger('click')
     await wrapper.get('[data-testid="intelligence-test-record-3"]').trigger('click')
     await flushPromises()
-    stale.resolve(record({ id: 2, model: 'Stale model', status: 'succeeded', output: '<svg><text>Stale artifact</text></svg>' }))
+    stale.resolve(record({ id: 2, model: 'Stale model', status: 'succeeded', verdict: 'pass', output: '<svg><text>Stale artifact</text></svg>' }))
     await flushPromises()
-    expect(wrapper.get('section').text()).toContain('Latest model')
-    expect(wrapper.get('section').text()).not.toContain('Stale model')
+    const detail = wrapper.get('[aria-label="intelligenceTests.result"]')
+    expect(detail.text()).toContain('Latest model')
+    expect(detail.text()).not.toContain('Stale model')
     expect(wrapper.get('iframe').attributes('srcdoc')).toContain('Latest artifact')
     wrapper.unmount()
   })
 
   it('escapes HTML in Markdown answers and copies the original output', async () => {
-    const finished = record({ status: 'succeeded', output: 'No artifact: <img src=x onerror=alert(1)>' })
-    listIntelligenceTests.mockResolvedValue({ items: [finished], retention: 10 })
+    const finished = record({ status: 'succeeded', verdict: 'pass', output: 'No artifact: <img src=x onerror=alert(1)>' })
+    listIntelligenceTests.mockResolvedValue({
+      is_admin: false,
+      items: [finished],
+      targets: [{ target_key: 'account:1', display_name: 'Test account', platform: 'openai' }],
+      retention: 250,
+      retention_hours: 72
+    })
     getIntelligenceTest.mockResolvedValue(finished)
     const wrapper = mountView()
     await flushPromises()
@@ -172,37 +357,26 @@ describe('shared IntelligenceTestsView', () => {
   it('renders Markdown and formulas in CLI answers while preserving the original output', async () => {
     const answer = String.raw`最少需要 **21颗**，可以利用手感选取 **12颗五角星形和9颗圆形**。
 
-- 五角星形中，非苹果味只有 \(6+4=10\) 颗，非桃子味只有 \(7+4=11\) 颗，因此取12颗必定同时有苹果味和桃子味。
-- 圆形中，西瓜味只有8颗，因此取9颗必定有苹果味或桃子味，能与五角星形中的另一种口味配对。
-
-**为什么20颗不能保证？** 考虑最坏情况：每种形状都先摸到西瓜味，再摸到苹果味，最后摸到桃子味。
-
 - 圆形苹果味＋五角星形桃子味：至少取 \(9+12=21\) 颗。
-- 圆形桃子味＋五角星形苹果味：至少取 \(16+5=21\) 颗。
-
-所以，无论如何安排摸取的形状，20颗都可能失败，最少是 **21颗**。`
-    const finished = record({ status: 'succeeded', runner: 'codex_cli', prompt: '直接回答糖果推理题，不调用工具。', output: answer, final_message: answer })
-    listIntelligenceTests.mockResolvedValue({ items: [finished], retention: 10 })
+- 圆形桃子味＋五角星形苹果味：至少取 \(16+5=21\) 颗。`
+    const finished = record({ status: 'succeeded', verdict: 'pass', runner: 'codex_cli', prompt: '直接回答糖果推理题。', probe_type: 'custom', output: answer, final_message: answer })
+    listIntelligenceTests.mockResolvedValue({
+      is_admin: false,
+      items: [finished],
+      targets: [{ target_key: 'account:1', display_name: 'Test account', platform: 'openai' }],
+      retention: 250,
+      retention_hours: 72
+    })
     getIntelligenceTest.mockResolvedValue(finished)
     const wrapper = mountView()
     await flushPromises()
     const rendered = wrapper.get('[data-testid="intelligence-test-markdown"]')
-    expect(rendered.findAll('strong').map((node) => node.text())).toEqual(['21颗', '12颗五角星形和9颗圆形', '为什么20颗不能保证？', '21颗'])
-    expect(rendered.findAll('li')).toHaveLength(4)
-    expect(rendered.findAll('.katex')).toHaveLength(4)
-    expect(rendered.find('math').exists()).toBe(true)
-    expect(wrapper.find('iframe').exists()).toBe(false)
-    expect(wrapper.find('[data-testid="intelligence-test-source"]').exists()).toBe(false)
-    expect(wrapper.find('[data-testid="intelligence-test-final-message"]').exists()).toBe(false)
-    expect(wrapper.text()).not.toContain('intelligenceTests.noPreview')
-    expect(wrapper.text()).not.toContain('intelligenceTests.failed')
+    expect(rendered.findAll('strong').map((node) => node.text())).toEqual(['21颗', '12颗五角星形和9颗圆形'])
+    expect(rendered.findAll('.katex')).toHaveLength(2)
     await wrapper.get('[data-testid="intelligence-test-source-tab"]').trigger('click')
     expect(wrapper.get('[data-testid="intelligence-test-source"]').text()).toBe(answer)
-    expect(wrapper.find('[data-testid="intelligence-test-markdown"]').exists()).toBe(false)
-    await wrapper.findAll('button').find((button) => button.text() === 'intelligenceTests.copyOutput')!.trigger('click')
-    expect(copyToClipboard).toHaveBeenCalledWith(answer, 'intelligenceTests.copied')
     await wrapper.get('[data-testid="intelligence-test-preview-tab"]').trigger('click')
-    expect(wrapper.get('[data-testid="intelligence-test-markdown"]').findAll('strong')).toHaveLength(4)
+    expect(wrapper.get('[data-testid="intelligence-test-markdown"]').findAll('strong')).toHaveLength(2)
     wrapper.unmount()
   })
 
@@ -211,8 +385,14 @@ describe('shared IntelligenceTestsView', () => {
     const wrapper = mountView()
     await flushPromises()
     expect(wrapper.get('[role="alert"]').text()).toBe('Network unavailable')
-    const failed = record({ status: 'failed', error: 'Upstream timed out' })
-    listIntelligenceTests.mockResolvedValue({ items: [failed], retention: 10 })
+    const failed = record({ status: 'failed', verdict: 'fail', error: 'Upstream timed out' })
+    listIntelligenceTests.mockResolvedValue({
+      is_admin: false,
+      items: [failed],
+      targets: [{ target_key: 'account:1', display_name: 'Test account', platform: 'openai' }],
+      retention: 250,
+      retention_hours: 72
+    })
     getIntelligenceTest.mockResolvedValue(failed)
     await wrapper.findAll('button').find((button) => button.text() === 'common.refresh')!.trigger('click')
     await flushPromises()

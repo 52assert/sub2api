@@ -36,6 +36,21 @@ func TestIntelligenceTestCreationRequiresAdminAuthentication(t *testing.T) {
 		recorder := httptest.NewRecorder()
 		router.ServeHTTP(recorder, request)
 		require.Equal(t, tc.want, recorder.Code)
+
+		for _, adminCall := range []struct {
+			method string
+			path   string
+		}{
+			{http.MethodGet, "/api/v1/admin/intelligence-tests/settings"},
+			{http.MethodPut, "/api/v1/admin/intelligence-tests/settings"},
+			{http.MethodPut, "/api/v1/admin/intelligence-tests/1/verdict"},
+		} {
+			req := httptest.NewRequest(adminCall.method, adminCall.path, nil)
+			req.Header.Set("Authorization", tc.token)
+			rec := httptest.NewRecorder()
+			router.ServeHTTP(rec, req)
+			require.Equal(t, tc.want, rec.Code)
+		}
 	}
 }
 
