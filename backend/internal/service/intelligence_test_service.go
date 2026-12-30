@@ -26,12 +26,15 @@ var (
 	ErrIntelligenceTestNotFound  = infraerrors.NotFound("INTELLIGENCE_TEST_NOT_FOUND", "Test record not found.")
 )
 
-// IntelligenceTest shares the account's display name at submission time without
-// publishing account identifiers or credentials.
+// IntelligenceTest stores test metadata and verdict details.
+// AccountID is never serialized in JSON; non-admin views mask AccountName/DisplayName to group names.
 type IntelligenceTest struct {
 	ID              int64      `json:"id"`
 	AccountID       int64      `json:"-"`
 	AccountName     string     `json:"account_name"`
+	DisplayName     string     `json:"display_name,omitempty"`
+	TargetKey       string     `json:"target_key,omitempty"`
+	GroupNames      []string   `json:"group_names,omitempty"`
 	Platform        string     `json:"platform"`
 	Model           string     `json:"model"`
 	ReasoningEffort string     `json:"reasoning_effort"`
@@ -40,14 +43,23 @@ type IntelligenceTest struct {
 	CreatedAt       time.Time  `json:"created_at"`
 	StartedAt       *time.Time `json:"started_at,omitempty"`
 	CompletedAt     *time.Time `json:"completed_at,omitempty"`
+	ScheduledAt     *time.Time `json:"scheduled_at,omitempty"`
 	DurationMS      int64      `json:"duration_ms"`
 	Output          string     `json:"output,omitempty"`
+	OutputPreview   string     `json:"output_preview,omitempty"`
 	Error           string     `json:"error,omitempty"`
 	Runner          string     `json:"runner"`
 	RunnerVersion   string     `json:"runner_version"`
 	EffectiveModel  string     `json:"effective_model"`
 	ArtifactName    string     `json:"artifact_name"`
 	FinalMessage    string     `json:"final_message"`
+	ProbeType       string     `json:"probe_type"`
+	TriggerSource   string     `json:"trigger_source"`
+	Verdict         string     `json:"verdict"`
+	AutoVerdict     string     `json:"auto_verdict"`
+	VerdictReason   string     `json:"verdict_reason,omitempty"`
+	ManualOverride  bool       `json:"manual_override"`
+	SVGNodeCount    int        `json:"svg_node_count,omitempty"`
 }
 
 type IntelligenceTestRepository interface {
@@ -74,32 +86,64 @@ type IntelligenceTestGenerationResult struct {
 
 // IntelligenceTestService drains a durable queue independently of HTTP request lifetimes.
 type IntelligenceTestService struct {
-	repo      IntelligenceTestRepository
-	accounts  AccountRepository
-	generator intelligenceTestGenerator
-	ctx       context.Context
-	cancel    context.CancelFunc
-	wake      chan struct{}
-	wg        sync.WaitGroup
-	startOnce sync.Once
-	stopOnce  sync.Once
+	repo         IntelligenceTestRepository
+	accounts     AccountRepository
+	generator    intelligenceTestGenerator
+	ctx          context.Context
+	cancel       context.CancelFunc
+	wake         chan struct{}
+	scheduleWake chan struct{}
+	wg           sync.WaitGroup
+	startOnce    sync.Once
+	stopOnce     sync.Once
 }
 
 func NewIntelligenceTestService(repo IntelligenceTestRepository, accounts AccountRepository, generator intelligenceTestGenerator) *IntelligenceTestService {
 	ctx, cancel := context.WithCancel(context.Background())
-	return &IntelligenceTestService{repo: repo, accounts: accounts, generator: generator, ctx: ctx, cancel: cancel, wake: make(chan struct{}, 2)}
+	return &IntelligenceTestService{
+		repo:         repo,
+		accounts:     accounts,
+		generator:    generator,
+		ctx:          ctx,
+		cancel:       cancel,
+		wake:         make(chan struct{}, 2),
+		scheduleWake: make(chan struct{}, 2),
+	}
 }
 
 func (s *IntelligenceTestService) Create(ctx context.Context, accountID int64, model, effort, prompt string, runners ...string) (*IntelligenceTest, error) {
+	runner := ""
+	if len(runners) > 0 {
+		runner = runners[0]
+	}
+	return s.CreateWithOptions(ctx, IntelligenceTestCreateOptions{
+		AccountID:       accountID,
+		Model:           model,
+		ReasoningEffort: effort,
+		Prompt:          prompt,
+		Runner:          runner,
+		TriggerSource:   IntelligenceTestTriggerManual,
+	})
+}
+
+func (s *IntelligenceTestService) CreateWithOptions(ctx context.Context, opts IntelligenceTestCreateOptions) (*IntelligenceTest, error) {
 	runner := IntelligenceTestRunnerCodex
-	if len(runners) > 0 && strings.TrimSpace(runners[0]) != "" {
-		runner = strings.TrimSpace(runners[0])
+	if strings.TrimSpace(opts.Runner) != "" {
+		runner = strings.TrimSpace(opts.Runner)
 	}
 	if runner != IntelligenceTestRunnerCodex {
 		return nil, infraerrors.BadRequest("INVALID_TEST_RUNNER", "Select a valid test runner.")
 	}
-	model = strings.TrimSpace(model)
-	effort = strings.ToLower(strings.TrimSpace(effort))
+	settings, _ := s.GetSettings(ctx)
+	triggerSource := strings.ToLower(strings.TrimSpace(opts.TriggerSource))
+	if triggerSource != IntelligenceTestTriggerAuto {
+		triggerSource = IntelligenceTestTriggerManual
+	}
+	model := strings.TrimSpace(opts.Model)
+	if model == "" && triggerSource == IntelligenceTestTriggerAuto {
+		model = strings.TrimSpace(settings.Model)
+	}
+	effort := strings.ToLower(strings.TrimSpace(opts.ReasoningEffort))
 	if effort == "" {
 		effort = "default"
 	}
@@ -111,21 +155,50 @@ func (s *IntelligenceTestService) Create(ctx context.Context, accountID int64, m
 	default:
 		return nil, infraerrors.BadRequest("INVALID_REASONING_EFFORT", "Invalid thinking level.")
 	}
-	prompt = strings.TrimSpace(prompt)
+	prompt := strings.TrimSpace(opts.Prompt)
+	explicitProbe := strings.ToLower(strings.TrimSpace(opts.ProbeType))
 	if prompt == "" {
-		prompt = DefaultIntelligenceTestPrompt
+		switch explicitProbe {
+		case IntelligenceTestProbeDingdong:
+			prompt = settings.DingdongPrompt
+			if strings.TrimSpace(prompt) == "" {
+				prompt = DefaultDingdongPrompt
+			}
+		case IntelligenceTestProbePelican:
+			prompt = settings.PelicanPrompt
+			if strings.TrimSpace(prompt) == "" {
+				prompt = DefaultIntelligenceTestPrompt
+			}
+		default:
+			prompt = DefaultIntelligenceTestPrompt
+		}
 	}
 	if len(prompt) > 32*1024 {
 		return nil, infraerrors.BadRequest("TEST_PROMPT_TOO_LONG", "Prompt must be at most 32 KiB.")
 	}
-	account, err := s.accounts.GetByID(ctx, accountID)
+	probeType := DetectIntelligenceProbeType(explicitProbe, prompt)
+	account, err := s.accounts.GetByID(ctx, opts.AccountID)
 	if err != nil {
 		return nil, err
 	}
 	if err := s.generator.ValidateIntelligenceTestRunner(ctx, account, model, effort, runner); err != nil {
 		return nil, err
 	}
-	record := &IntelligenceTest{AccountID: accountID, AccountName: account.Name, Platform: account.Platform, Model: model, ReasoningEffort: effort, Prompt: prompt, Status: "queued", Runner: runner}
+	record := &IntelligenceTest{
+		AccountID:       opts.AccountID,
+		AccountName:     account.Name,
+		Platform:        account.Platform,
+		Model:           model,
+		ReasoningEffort: effort,
+		Prompt:          prompt,
+		Status:          "queued",
+		Runner:          runner,
+		ProbeType:       probeType,
+		TriggerSource:   triggerSource,
+		Verdict:         IntelligenceTestVerdictUnknown,
+		AutoVerdict:     IntelligenceTestVerdictUnknown,
+		ScheduledAt:     opts.ScheduledAt,
+	}
 	if err := s.repo.Create(ctx, record); err != nil {
 		return nil, err
 	}
@@ -154,6 +227,10 @@ func (s *IntelligenceTestService) Start() {
 		}
 		s.wg.Add(1)
 		go s.recoverLoop()
+		if s.extRepo() != nil {
+			s.wg.Add(1)
+			go s.scheduleLoop()
+		}
 	})
 }
 
@@ -247,6 +324,11 @@ func (s *IntelligenceTestService) run(record *IntelligenceTest) {
 		}
 		s.logError(fmt.Sprintf("generate record=%d", record.ID), err)
 	}
+	var keywords []string
+	if settings, settingsErr := s.GetSettings(context.Background()); settingsErr == nil {
+		keywords = settings.DingdongKeywords
+	}
+	EvaluateIntelligenceRecord(record, keywords)
 	// Persist even if the upstream request timed out or the server is shutting down.
 	for attempt := 0; attempt < 3; attempt++ {
 		finishCtx, finishCancel := context.WithTimeout(context.Background(), 2*time.Second)

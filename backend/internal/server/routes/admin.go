@@ -48,6 +48,16 @@ func RegisterAdminRoutes(
 		// 账号管理
 		registerAccountRoutes(admin, h, stepUpAuth)
 
+		// 降智测试定时巡检配置与人工复核
+		if h.IntelligenceTest != nil {
+			intelligenceTests := admin.Group("/intelligence-tests")
+			{
+				intelligenceTests.GET("/settings", h.IntelligenceTest.GetSettings)
+				intelligenceTests.PUT("/settings", h.IntelligenceTest.UpdateSettings)
+				intelligenceTests.PUT("/:id/verdict", h.IntelligenceTest.UpdateVerdict)
+			}
+		}
+
 		// 公告管理
 		registerAnnouncementRoutes(admin, h)
 

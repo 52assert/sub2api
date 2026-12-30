@@ -86,12 +86,12 @@ func TestIntelligenceTestRepositoryRetentionAndInterruptedRecovery(t *testing.T)
 	cleanIntelligenceTestTable(t)
 	ctx := context.Background()
 	repo := NewIntelligenceTestRepository(integrationDB)
-	var firstID, newestID int64
+	var expiredID, newestID int64
 	for i := range 12 {
 		item := &service.IntelligenceTest{Platform: "openai", Model: "test-model", Prompt: "prompt"}
 		require.NoError(t, repo.Create(ctx, item))
 		if i == 0 {
-			firstID = item.ID
+			expiredID = item.ID
 		}
 		newestID = item.ID
 		claimed, err := repo.ClaimNext(ctx)
@@ -100,17 +100,30 @@ func TestIntelligenceTestRepositoryRetentionAndInterruptedRecovery(t *testing.T)
 		claimed.Status = "succeeded"
 		claimed.Output = "<svg></svg>"
 		claimed.DurationMS = 123
+		claimed.Verdict = service.IntelligenceTestVerdictPass
+		claimed.AutoVerdict = service.IntelligenceTestVerdictPass
 		require.NoError(t, repo.Finish(ctx, claimed))
 	}
+	// Backdate the oldest record past the 72-hour window so cleanup deletes it on the next finish.
+	_, err := integrationDB.ExecContext(ctx, `UPDATE intelligence_tests SET created_at = $2 WHERE id = $1`, expiredID, time.Now().UTC().Add(-73*time.Hour))
+	require.NoError(t, err)
+	trigger := &service.IntelligenceTest{Platform: "openai", Model: "test-model", Prompt: "prompt"}
+	require.NoError(t, repo.Create(ctx, trigger))
+	claimedTrigger, err := repo.ClaimNext(ctx)
+	require.NoError(t, err)
+	claimedTrigger.Status = "succeeded"
+	claimedTrigger.Output = "<svg></svg>"
+	require.NoError(t, repo.Finish(ctx, claimedTrigger))
+	newestID = claimedTrigger.ID
+
 	items, err := repo.List(ctx)
 	require.NoError(t, err)
-	require.Len(t, items, intelligenceTestRetention)
+	require.Len(t, items, 12)
 	require.Equal(t, newestID, items[0].ID)
 	for _, item := range items {
 		require.Empty(t, item.Output)
-		require.Zero(t, item.AccountID)
 	}
-	_, err = repo.GetByID(ctx, firstID)
+	_, err = repo.GetByID(ctx, expiredID)
 	require.ErrorIs(t, err, service.ErrIntelligenceTestNotFound)
 	detail, err := repo.GetByID(ctx, newestID)
 	require.NoError(t, err)
@@ -130,6 +143,7 @@ func TestIntelligenceTestRepositoryRetentionAndInterruptedRecovery(t *testing.T)
 	failed, err := repo.GetByID(ctx, interrupted.ID)
 	require.NoError(t, err)
 	require.Equal(t, "failed", failed.Status)
+	require.Equal(t, service.IntelligenceTestVerdictFail, failed.Verdict)
 	require.Empty(t, failed.Output)
 	require.NotEmpty(t, failed.Error)
 	require.NotNil(t, failed.CompletedAt)
@@ -137,7 +151,7 @@ func TestIntelligenceTestRepositoryRetentionAndInterruptedRecovery(t *testing.T)
 	require.ErrorIs(t, repo.Finish(ctx, interrupted), service.ErrIntelligenceTestNotFound)
 	items, err = repo.List(ctx)
 	require.NoError(t, err)
-	require.Len(t, items, intelligenceTestRetention+1, "retention must preserve unfinished jobs")
+	require.Len(t, items, 14, "retention must preserve 72h records and unfinished jobs")
 }
 
 func TestIntelligenceTestRepositoryAccountSnapshotSurvivesRenameAndDeletion(t *testing.T) {
@@ -170,7 +184,11 @@ VALUES ('Original test account', 'openai', 'apikey') RETURNING id`).Scan(&accoun
 		require.NoError(t, err)
 		require.Len(t, items, 1)
 		require.Equal(t, "Original test account", items[0].AccountName)
-		require.Zero(t, items[0].AccountID)
+		if deleted {
+			require.Zero(t, items[0].AccountID)
+		} else {
+			require.Equal(t, accountID, items[0].AccountID)
+		}
 	}
 }
 
