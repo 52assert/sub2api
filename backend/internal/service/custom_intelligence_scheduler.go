@@ -82,6 +82,17 @@ type IntelligenceTestAdminTargetRow struct {
 	NextRunAt   *time.Time
 }
 
+// IntelligenceTestSubscriberTargetRow is returned by the repository for subscriber isolation.
+type IntelligenceTestSubscriberTargetRow struct {
+	GroupID     int64
+	GroupName   string
+	AccountID   int64
+	Platform    string
+	Status      string
+	Schedulable bool
+	NextRunAt   *time.Time
+}
+
 // IntelligenceTestViewer identifies the caller reading intelligence-test results.
 type IntelligenceTestViewer struct {
 	UserID         int64
@@ -124,6 +135,7 @@ type IntelligenceTestExtendedRepository interface {
 	HasActiveJob(context.Context, int64, string) (bool, error)
 	WithScheduleLock(context.Context, func(context.Context) error) error
 	ListAdminTargets(context.Context, time.Time) ([]IntelligenceTestAdminTargetRow, error)
+	ListSubscriberTargets(context.Context, int64, string) ([]IntelligenceTestSubscriberTargetRow, error)
 }
 
 // DefaultIntelligenceTestScheduleSettings returns safe default settings (disabled until admin enables).
@@ -311,8 +323,89 @@ func (s *IntelligenceTestService) UpdateVerdict(ctx context.Context, id int64, v
 	return updated, nil
 }
 
-// ListForViewer returns 72-hour intelligence test results for live accounts.
-// Admins additionally receive internal account IDs for management actions.
+func buildSubscriberTargetMap(rows []IntelligenceTestSubscriberTargetRow) ([]IntelligenceTestTarget, map[int64]IntelligenceTestTarget) {
+	groupCounts := make(map[int64]int)
+	// Count distinct accounts per group so single-account groups omit "#1".
+	groupSeenAccount := make(map[int64]map[int64]struct{})
+	for _, row := range rows {
+		if row.AccountID <= 0 || row.GroupID <= 0 {
+			continue
+		}
+		set := groupSeenAccount[row.GroupID]
+		if set == nil {
+			set = make(map[int64]struct{})
+			groupSeenAccount[row.GroupID] = set
+		}
+		if _, exists := set[row.AccountID]; !exists {
+			set[row.AccountID] = struct{}{}
+			groupCounts[row.GroupID]++
+		}
+	}
+
+	groupSeq := make(map[int64]int)
+	groupSeqByAccount := make(map[int64]map[int64]int)
+	targets := make([]IntelligenceTestTarget, 0, len(rows))
+	idxByAccount := make(map[int64]int)
+
+	for _, row := range rows {
+		if row.AccountID <= 0 || row.GroupID <= 0 {
+			continue
+		}
+		name := strings.TrimSpace(row.GroupName)
+		if name == "" {
+			name = fmt.Sprintf("Group %d", row.GroupID)
+		}
+		seqMap := groupSeqByAccount[row.GroupID]
+		if seqMap == nil {
+			seqMap = make(map[int64]int)
+			groupSeqByAccount[row.GroupID] = seqMap
+		}
+		seq, ok := seqMap[row.AccountID]
+		if !ok {
+			groupSeq[row.GroupID]++
+			seq = groupSeq[row.GroupID]
+			seqMap[row.AccountID] = seq
+		}
+		if existingIdx, exists := idxByAccount[row.AccountID]; exists {
+			if !slices.Contains(targets[existingIdx].GroupNames, name) {
+				targets[existingIdx].GroupNames = append(targets[existingIdx].GroupNames, name)
+			}
+			continue
+		}
+		display := name
+		if groupCounts[row.GroupID] > 1 {
+			display = fmt.Sprintf("%s #%d", name, seq)
+		}
+		target := IntelligenceTestTarget{
+			TargetKey:   fmt.Sprintf("group:%d:%d", row.GroupID, seq),
+			AccountID:   0, // Strictly never expose account IDs to subscribers.
+			DisplayName: display,
+			GroupNames:  []string{name},
+			Platform:    row.Platform,
+			Status:      row.Status,
+			Schedulable: row.Schedulable,
+			NextRunAt:   row.NextRunAt,
+		}
+		idxByAccount[row.AccountID] = len(targets)
+		targets = append(targets, target)
+	}
+
+	byAccount := make(map[int64]IntelligenceTestTarget, len(idxByAccount))
+	for accID, idx := range idxByAccount {
+		byAccount[accID] = targets[idx]
+	}
+	return targets, byAccount
+}
+
+func maskRecordForSubscriber(rec *IntelligenceTest, target IntelligenceTestTarget) {
+	rec.AccountName = target.DisplayName
+	rec.DisplayName = target.DisplayName
+	rec.TargetKey = target.TargetKey
+	rec.GroupNames = append([]string(nil), target.GroupNames...)
+}
+
+// ListForViewer returns 72-hour intelligence test results.
+// Admins see all live accounts by clean account name; subscribers only see their active groups masked by group name.
 func (s *IntelligenceTestService) ListForViewer(ctx context.Context, viewer IntelligenceTestViewer) (*IntelligenceTestListResult, error) {
 	settings, settingsErr := s.GetSettings(ctx)
 	if settingsErr != nil {
@@ -332,99 +425,116 @@ func (s *IntelligenceTestService) ListForViewer(ctx context.Context, viewer Inte
 		Schedule:       settings.Summary(),
 	}
 
-	byAccount := make(map[int64]IntelligenceTestTarget)
-	if ext != nil {
-		since := time.Now().UTC().Add(-IntelligenceTestRetentionHours * time.Hour)
-		rows, rowsErr := ext.ListAdminTargets(ctx, since)
-		if rowsErr != nil {
-			return nil, rowsErr
-		}
-		for _, row := range rows {
-			var accountID int64
-			if viewer.IsAdmin {
-				accountID = row.AccountID
+	if viewer.IsAdmin {
+		byAccount := make(map[int64]IntelligenceTestTarget)
+		if ext != nil {
+			since := time.Now().UTC().Add(-IntelligenceTestRetentionHours * time.Hour)
+			rows, rowsErr := ext.ListAdminTargets(ctx, since)
+			if rowsErr != nil {
+				return nil, rowsErr
 			}
-			t := IntelligenceTestTarget{
-				TargetKey:   fmt.Sprintf("account:%d", row.AccountID),
-				AccountID:   accountID,
-				DisplayName: row.AccountName,
-				GroupNames:  nil,
-				Platform:    row.Platform,
-				Status:      row.Status,
-				Schedulable: row.Schedulable,
-				HasProxy:    row.HasProxy,
-				Eligible:    isAdminRowEligible(row),
-				NextRunAt:   row.NextRunAt,
+			for _, row := range rows {
+				t := IntelligenceTestTarget{
+					TargetKey:   fmt.Sprintf("account:%d", row.AccountID),
+					AccountID:   row.AccountID,
+					DisplayName: row.AccountName,
+					GroupNames:  nil,
+					Platform:    row.Platform,
+					Status:      row.Status,
+					Schedulable: row.Schedulable,
+					HasProxy:    row.HasProxy,
+					Eligible:    isAdminRowEligible(row),
+					NextRunAt:   row.NextRunAt,
+				}
+				result.Targets = append(result.Targets, t)
+				byAccount[row.AccountID] = t
 			}
-			result.Targets = append(result.Targets, t)
-			byAccount[row.AccountID] = t
 		}
+
+		hasDeleted := false
+		for _, rec := range items {
+			if rec == nil {
+				continue
+			}
+			ensureRecordDisplayDefaults(rec)
+			if target, ok := byAccount[rec.AccountID]; ok {
+				rec.TargetKey = target.TargetKey
+				if strings.TrimSpace(target.DisplayName) != "" {
+					rec.DisplayName = target.DisplayName
+					rec.AccountName = target.DisplayName
+				} else {
+					rec.DisplayName = rec.AccountName
+				}
+				rec.GroupNames = nil
+				result.Items = append(result.Items, rec)
+			} else if ext != nil {
+				// Skip soft-deleted, shadow, or excluded accounts when authoritative target rows are available.
+				continue
+			} else if rec.AccountID > 0 {
+				key := fmt.Sprintf("account:%d", rec.AccountID)
+				name := strings.TrimSpace(rec.AccountName)
+				if name == "" {
+					name = fmt.Sprintf("#%d", rec.AccountID)
+				}
+				t := IntelligenceTestTarget{
+					TargetKey:   key,
+					AccountID:   rec.AccountID,
+					DisplayName: name,
+					Platform:    rec.Platform,
+				}
+				result.Targets = append(result.Targets, t)
+				byAccount[rec.AccountID] = t
+				rec.TargetKey = key
+				rec.DisplayName = name
+				result.Items = append(result.Items, rec)
+			} else {
+				hasDeleted = true
+				rec.TargetKey = "account:0"
+				if strings.TrimSpace(rec.AccountName) != "" {
+					rec.DisplayName = rec.AccountName
+				} else {
+					rec.DisplayName = "已删除账号"
+				}
+				result.Items = append(result.Items, rec)
+			}
+		}
+		if hasDeleted {
+			result.Targets = append(result.Targets, IntelligenceTestTarget{
+				TargetKey:   "account:0",
+				DisplayName: "已删除账号",
+				Platform:    PlatformOpenAI,
+			})
+		}
+		return result, nil
 	}
 
-	hasDeleted := false
+	// Non-admin subscriber path: strictly restrict to active subscription groups and mask names.
+	if ext == nil || viewer.UserID <= 0 {
+		return result, nil
+	}
+	subRows, err := ext.ListSubscriberTargets(ctx, viewer.UserID, viewer.AcceptLanguage)
+	if err != nil {
+		return nil, err
+	}
+	targets, byAccount := buildSubscriberTargetMap(subRows)
+	result.Targets = targets
 	for _, rec := range items {
-		if rec == nil {
+		if rec == nil || rec.AccountID <= 0 {
+			continue
+		}
+		target, ok := byAccount[rec.AccountID]
+		if !ok {
 			continue
 		}
 		ensureRecordDisplayDefaults(rec)
-		if target, ok := byAccount[rec.AccountID]; ok {
-			rec.TargetKey = target.TargetKey
-			if strings.TrimSpace(target.DisplayName) != "" {
-				rec.DisplayName = target.DisplayName
-				rec.AccountName = target.DisplayName
-			} else {
-				rec.DisplayName = rec.AccountName
-			}
-			rec.GroupNames = nil
-			result.Items = append(result.Items, rec)
-		} else if ext != nil {
-			// Skip soft-deleted, shadow, or excluded accounts when authoritative target rows are available.
-			continue
-		} else if rec.AccountID > 0 {
-			key := fmt.Sprintf("account:%d", rec.AccountID)
-			name := strings.TrimSpace(rec.AccountName)
-			if name == "" {
-				name = fmt.Sprintf("#%d", rec.AccountID)
-			}
-			var accountID int64
-			if viewer.IsAdmin {
-				accountID = rec.AccountID
-			}
-			t := IntelligenceTestTarget{
-				TargetKey:   key,
-				AccountID:   accountID,
-				DisplayName: name,
-				Platform:    rec.Platform,
-			}
-			result.Targets = append(result.Targets, t)
-			byAccount[rec.AccountID] = t
-			rec.TargetKey = key
-			rec.DisplayName = name
-			result.Items = append(result.Items, rec)
-		} else {
-			hasDeleted = true
-			rec.TargetKey = "account:0"
-			if strings.TrimSpace(rec.AccountName) != "" {
-				rec.DisplayName = rec.AccountName
-			} else {
-				rec.DisplayName = "已删除账号"
-			}
-			result.Items = append(result.Items, rec)
-		}
-	}
-	if hasDeleted {
-		result.Targets = append(result.Targets, IntelligenceTestTarget{
-			TargetKey:   "account:0",
-			DisplayName: "已删除账号",
-			Platform:    PlatformOpenAI,
-		})
+		maskRecordForSubscriber(rec, target)
+		result.Items = append(result.Items, rec)
 	}
 	return result, nil
 }
 
-// GetByIDForViewer returns a single test record belonging to a live account.
+// GetByIDForViewer returns a single test record if authorized for the viewer, masking internal account identity for subscribers.
 func (s *IntelligenceTestService) GetByIDForViewer(ctx context.Context, id int64, viewer IntelligenceTestViewer) (*IntelligenceTest, error) {
-	_ = viewer
 	record, err := s.repo.GetByID(ctx, id)
 	if err != nil {
 		return nil, err
@@ -432,33 +542,49 @@ func (s *IntelligenceTestService) GetByIDForViewer(ctx context.Context, id int64
 	ensureRecordDisplayDefaults(record)
 	ext := s.extRepo()
 
-	if ext != nil {
-		if record.AccountID <= 0 {
+	if viewer.IsAdmin {
+		if ext != nil {
+			if record.AccountID <= 0 {
+				return nil, ErrIntelligenceTestNotFound
+			}
+			since := time.Now().UTC().Add(-IntelligenceTestRetentionHours * time.Hour)
+			rows, rowsErr := ext.ListAdminTargets(ctx, since)
+			if rowsErr != nil {
+				return nil, rowsErr
+			}
+			for _, row := range rows {
+				if row.AccountID == record.AccountID {
+					record.TargetKey = fmt.Sprintf("account:%d", row.AccountID)
+					record.GroupNames = nil
+					if strings.TrimSpace(row.AccountName) != "" {
+						record.DisplayName = row.AccountName
+						record.AccountName = row.AccountName
+					} else {
+						record.DisplayName = record.AccountName
+					}
+					return record, nil
+				}
+			}
 			return nil, ErrIntelligenceTestNotFound
 		}
-		since := time.Now().UTC().Add(-IntelligenceTestRetentionHours * time.Hour)
-		rows, rowsErr := ext.ListAdminTargets(ctx, since)
-		if rowsErr != nil {
-			return nil, rowsErr
-		}
-		for _, row := range rows {
-			if row.AccountID == record.AccountID {
-				record.TargetKey = fmt.Sprintf("account:%d", row.AccountID)
-				record.GroupNames = nil
-				if strings.TrimSpace(row.AccountName) != "" {
-					record.DisplayName = row.AccountName
-					record.AccountName = row.AccountName
-				} else {
-					record.DisplayName = record.AccountName
-				}
-				return record, nil
-			}
-		}
-		return nil, ErrIntelligenceTestNotFound
+		record.TargetKey = fmt.Sprintf("account:%d", record.AccountID)
+		record.DisplayName = record.AccountName
+		return record, nil
 	}
 
-	record.TargetKey = fmt.Sprintf("account:%d", record.AccountID)
-	record.DisplayName = record.AccountName
+	if ext == nil || viewer.UserID <= 0 || record.AccountID <= 0 {
+		return nil, ErrIntelligenceTestNotFound
+	}
+	subRows, err := ext.ListSubscriberTargets(ctx, viewer.UserID, viewer.AcceptLanguage)
+	if err != nil {
+		return nil, err
+	}
+	_, byAccount := buildSubscriberTargetMap(subRows)
+	target, ok := byAccount[record.AccountID]
+	if !ok {
+		return nil, ErrIntelligenceTestNotFound
+	}
+	maskRecordForSubscriber(record, target)
 	return record, nil
 }
 

@@ -82,6 +82,17 @@
         </div>
       </div>
 
+      <!-- Subscriber scope notice -->
+      <div
+        v-if="!isAdminView && targets.length"
+        class="rounded-2xl border border-emerald-500/25 bg-emerald-500/10 px-4 py-2.5 text-xs text-gray-800 dark:text-gray-200 sm:text-sm"
+      >
+        {{ targets.length === 1
+          ? t('intelligenceTests.subscriberScopeSingle', { group: targets[0]!.display_name })
+          : t('intelligenceTests.subscriberScopeMulti', { count: targets.length })
+        }}
+      </div>
+
       <div v-if="listError" role="alert" class="rounded-xl bg-red-50 p-4 text-sm text-red-700 dark:bg-red-900/20 dark:text-red-300">
         {{ listError }}
       </div>
@@ -100,7 +111,7 @@
         <!-- Wrapped target switcher (ZERO horizontal scrollbar) -->
         <section v-if="targets.length" class="flex flex-wrap items-center gap-2" :aria-label="t('intelligenceTests.records')">
           <button
-            v-if="targets.length > 1"
+            v-if="isAdminView"
             type="button"
             class="inline-flex shrink-0 items-center gap-2 rounded-xl border px-3 py-2 text-xs font-medium transition sm:text-sm"
             :class="selectedTargetKey === 'all'
@@ -261,7 +272,7 @@
 
               <dl class="grid gap-x-5 gap-y-3 text-sm sm:grid-cols-2 lg:grid-cols-4">
                 <div>
-                  <dt class="text-xs text-gray-500 dark:text-gray-400">{{ t('intelligenceTests.account') }}</dt>
+                  <dt class="text-xs text-gray-500 dark:text-gray-400">{{ isAdminView ? t('intelligenceTests.account') : t('intelligenceTests.group') }}</dt>
                   <dd class="mt-1 break-all text-gray-900 dark:text-gray-100" data-testid="intelligence-test-account">{{ accountName(selected) }}</dd>
                 </div>
                 <div>
@@ -872,11 +883,12 @@ async function refresh() {
     targets.value = response.targets?.length ? response.targets : deriveFallbackTargets(response.items)
     listError.value = ''
 
+    const admin = serverIsAdmin.value ?? authStore.isAdmin
     if (!targets.value.length) {
-      selectedTargetKey.value = ''
-    } else if (targets.value.length === 1) {
+      selectedTargetKey.value = admin ? 'all' : ''
+    } else if (!admin && (selectedTargetKey.value === 'all' || !targets.value.some((item) => item.target_key === selectedTargetKey.value))) {
       selectedTargetKey.value = targets.value[0]!.target_key
-    } else if (selectedTargetKey.value !== 'all' && !targets.value.some((item) => item.target_key === selectedTargetKey.value)) {
+    } else if (admin && selectedTargetKey.value !== 'all' && !targets.value.some((item) => item.target_key === selectedTargetKey.value)) {
       selectedTargetKey.value = 'all'
     }
 

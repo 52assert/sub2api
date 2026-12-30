@@ -20,6 +20,7 @@ import (
 type intelligenceHandlerRepo struct {
 	record   *service.IntelligenceTest
 	settings service.IntelligenceTestScheduleSettings
+	subRows  []service.IntelligenceTestSubscriberTargetRow
 	admRows  []service.IntelligenceTestAdminTargetRow
 }
 
@@ -90,6 +91,9 @@ func (*intelligenceHandlerRepo) WithScheduleLock(ctx context.Context, fn func(co
 func (r *intelligenceHandlerRepo) ListAdminTargets(context.Context, time.Time) ([]service.IntelligenceTestAdminTargetRow, error) {
 	return r.admRows, nil
 }
+func (r *intelligenceHandlerRepo) ListSubscriberTargets(context.Context, int64, string) ([]service.IntelligenceTestSubscriberTargetRow, error) {
+	return r.subRows, nil
+}
 
 type intelligenceHandlerAccounts struct{ service.AccountRepository }
 
@@ -119,6 +123,9 @@ func TestIntelligenceTestHandlerAdminAndSubscriberIsolation(t *testing.T) {
 	repo := newIntelligenceHandlerRepo()
 	repo.admRows = []service.IntelligenceTestAdminTargetRow{
 		{AccountID: 42, AccountName: "测试来源账号", Platform: service.PlatformOpenAI, AccountType: service.AccountTypeAPIKey, Status: service.StatusActive, Schedulable: true, HasProxy: true},
+	}
+	repo.subRows = []service.IntelligenceTestSubscriberTargetRow{
+		{GroupID: 9, GroupName: "GPT Pro20x Event", AccountID: 42, Platform: service.PlatformOpenAI, Status: service.StatusActive, Schedulable: true},
 	}
 
 	svc := service.NewIntelligenceTestService(repo, intelligenceHandlerAccounts{}, intelligenceHandlerGenerator{})
@@ -175,7 +182,7 @@ func TestIntelligenceTestHandlerAdminAndSubscriberIsolation(t *testing.T) {
 	require.Equal(t, "pass", repo.record.Verdict)
 	require.True(t, repo.record.ManualOverride)
 
-	// Regular users see live account names directly without group masking, secrets, or internal account_id.
+	// Regular subscriber sees group name only (no raw account name, no secrets, no internal account_id).
 	subRouter := gin.New()
 	subRouter.GET("/intelligence-tests", withMockViewer(42, service.RoleUser), h.List)
 	subRouter.GET("/intelligence-tests/:id", withMockViewer(42, service.RoleUser), h.GetByID)
@@ -183,7 +190,8 @@ func TestIntelligenceTestHandlerAdminAndSubscriberIsolation(t *testing.T) {
 		w := httptest.NewRecorder()
 		subRouter.ServeHTTP(w, httptest.NewRequest(http.MethodGet, path, nil))
 		require.Equal(t, http.StatusOK, w.Code)
-		require.Contains(t, w.Body.String(), "测试来源账号")
+		require.Contains(t, w.Body.String(), "GPT Pro20x Event")
+		require.NotContains(t, w.Body.String(), "测试来源账号")
 		require.NotContains(t, w.Body.String(), "private-secret")
 		require.NotContains(t, w.Body.String(), `"account_id"`)
 	}
