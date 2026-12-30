@@ -27,7 +27,7 @@ func TestIntelligenceTestRepositoryConcurrentAdmissionAndClaims(t *testing.T) {
 	cleanIntelligenceTestTable(t)
 	ctx := context.Background()
 	repo := NewIntelligenceTestRepository(integrationDB)
-	const submissions = 30
+	const submissions = intelligenceTestQueueLimit + 10
 	createErrors := make([]error, submissions)
 	var wg sync.WaitGroup
 	for i := range submissions {
