@@ -65,7 +65,7 @@ type IntelligenceTestTarget struct {
 	Status      string     `json:"status,omitempty"`
 	Schedulable bool       `json:"schedulable,omitempty"`
 	HasProxy    bool       `json:"has_proxy,omitempty"`
-	Eligible    bool       `json:"eligible,omitempty"`
+	Eligible    bool       `json:"eligible"`
 	NextRunAt   *time.Time `json:"next_run_at,omitempty"`
 }
 
@@ -463,6 +463,9 @@ func (s *IntelligenceTestService) ListForViewer(ctx context.Context, viewer Inte
 					rec.DisplayName = target.DisplayName
 				}
 				rec.GroupNames = append([]string(nil), target.GroupNames...)
+			} else if ext != nil {
+				// Skip soft-deleted, shadow, or excluded accounts when authoritative admin rows are available.
+				continue
 			} else if rec.AccountID > 0 {
 				key := fmt.Sprintf("account:%d", rec.AccountID)
 				name := strings.TrimSpace(rec.AccountName)

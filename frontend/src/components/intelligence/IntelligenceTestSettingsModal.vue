@@ -255,7 +255,7 @@ const pelicanOptions = computed<{ value: IntelligenceTestPelicanCadence; label: 
 ])
 
 const eligibleAccounts = computed(() =>
-  props.targets.filter((target) => typeof target.account_id === 'number' && target.account_id > 0 && target.eligible !== false)
+  props.targets.filter((target) => typeof target.account_id === 'number' && target.account_id > 0 && target.eligible === true)
 )
 
 function formatIntervalOption(mins: number): string {
@@ -293,10 +293,12 @@ async function loadSettings() {
   errorMsg.value = ''
   try {
     const data = await getIntelligenceTestSettings()
+    const eligibleIds = new Set(eligibleAccounts.value.map((acc) => acc.account_id))
+    const rawAccountIds = [...(data.account_ids ?? [])]
     form.value = {
       ...data,
       dingdong_keywords: [...(data.dingdong_keywords?.length ? data.dingdong_keywords : DEFAULT_DINGDONG_KEYWORDS)],
-      account_ids: [...(data.account_ids ?? [])]
+      account_ids: eligibleIds.size > 0 ? rawAccountIds.filter((id) => eligibleIds.has(id)) : rawAccountIds
     }
   } catch (error) {
     errorMsg.value = errorMessage(error, t('intelligenceTests.scheduleLoadFailed'))

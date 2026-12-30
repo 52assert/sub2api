@@ -591,7 +591,7 @@ const latestPelicanVerdictClass = computed(() => {
 
 const quickRunAccountId = computed<number | null>(() => {
   if (selectedTarget.value?.account_id) return selectedTarget.value.account_id
-  const firstEligible = targets.value.find((item) => typeof item.account_id === 'number' && item.account_id > 0 && item.eligible !== false)
+  const firstEligible = targets.value.find((item) => typeof item.account_id === 'number' && item.account_id > 0 && item.eligible === true)
   return firstEligible?.account_id ?? targets.value.find((item) => typeof item.account_id === 'number' && item.account_id > 0)?.account_id ?? null
 })
 
