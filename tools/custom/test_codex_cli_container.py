@@ -25,7 +25,7 @@ import uuid
 import zlib
 
 
-VERSION = "0.160.0"
+VERSION = "0.180.0"
 MODEL = "gpt-5.4"
 ACCOUNT = "acct_fake_container_smoke"
 HTML = '<!doctype html><html><body><svg xmlns="http://www.w3.org/2000/svg"></svg></body></html>'

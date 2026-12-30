@@ -114,12 +114,12 @@ FROM --platform=${BUILDPLATFORM} ${ALPINE_IMAGE} AS codex-cli
 ARG TARGETARCH
 RUN apk add --no-cache ca-certificates curl && \
     case "$TARGETARCH" in \
-      amd64) target=x86_64-unknown-linux-musl; checksum=4fcc47ab57f52ff75363951a8761146cd10c8288bd86fed45487dbb204a16b71 ;; \
-      arm64) target=aarch64-unknown-linux-musl; checksum=7f0fe42ff22ecfa3a47bc4a34f5b22c4218b431a4ec0aba51c7d98299f07900c ;; \
+      amd64) target=x86_64-unknown-linux-musl; checksum=2cb8bcc392ab7d5a18e767bbd7350fbd88d499ada25d6ba7baaf33dc10b70cb2 ;; \
+      arm64) target=aarch64-unknown-linux-musl; checksum=bb96fb69894e0047233cb116a231cb14048c48245dd3a78cc4133925e5c580d8 ;; \
       *) echo "Unsupported Codex architecture: $TARGETARCH" >&2; exit 1 ;; \
     esac && \
     curl --fail --location --retry 5 --output /tmp/codex.tar.gz \
-      "https://github.com/openai/codex/releases/download/rust-v0.160.0/codex-package-${target}.tar.gz" && \
+      "https://github.com/openai/codex/releases/download/rust-v0.180.0/codex-package-${target}.tar.gz" && \
     echo "$checksum  /tmp/codex.tar.gz" | sha256sum -c - && \
     mkdir -p /opt/codex && \
     tar -xzf /tmp/codex.tar.gz -C /opt/codex \
