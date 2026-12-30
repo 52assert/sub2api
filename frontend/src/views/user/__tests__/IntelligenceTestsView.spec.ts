@@ -216,6 +216,40 @@ describe('IntelligenceTestsView', () => {
     wrapper.unmount()
   })
 
+  it('shows all live accounts without group badges or admin controls for non-admin users', async () => {
+    mockAuthState.isAdmin = false
+    const rec1 = record({ id: 1, target_key: 'account:37', display_name: 'Pro200 Event', account_name: 'Pro200 Event', status: 'succeeded', verdict: 'pass', created_at: recentIso(10) })
+    const rec2 = record({ id: 2, target_key: 'account:38', display_name: 'Pro200 ZERO', account_name: 'Pro200 ZERO', status: 'succeeded', verdict: 'pass', created_at: recentIso(15) })
+    listIntelligenceTests.mockResolvedValue({
+      is_admin: false,
+      items: [rec1, rec2],
+      targets: [
+        { target_key: 'account:37', display_name: 'Pro200 Event', group_names: ['GPT Pro20x Event'], platform: 'openai', eligible: true },
+        { target_key: 'account:38', display_name: 'Pro200 ZERO', group_names: ['GPT Pro20x Hero'], platform: 'openai', eligible: true }
+      ],
+      retention: 250,
+      retention_hours: 72,
+      schedule: { enabled: true, interval_minutes: 30, jitter_minutes: 5, pelican_cadence: 'manual', model: 'gpt-6.3-astra', reasoning_effort: 'xhigh' }
+    })
+    getIntelligenceTest.mockImplementation(async (id: number) => (id === 2 ? rec2 : rec1))
+
+    const wrapper = mountView()
+    await flushPromises()
+    expect(wrapper.find('[data-testid="target-pill-all"]').exists()).toBe(true)
+    expect(wrapper.text()).toContain('Pro200 Event')
+    expect(wrapper.text()).toContain('Pro200 ZERO')
+    expect(wrapper.text()).not.toContain('GPT Pro20x Event')
+    expect(wrapper.text()).not.toContain('GPT Pro20x Hero')
+    expect(wrapper.find('[data-testid="quick-run-btn"]').exists()).toBe(false)
+    expect(wrapper.find('[data-testid="open-schedule-settings-btn"]').exists()).toBe(false)
+    expect(wrapper.find('[data-testid="override-verdict-pass"]').exists()).toBe(false)
+
+    await wrapper.get('[data-testid="target-pill-account:38"]').trigger('click')
+    await flushPromises()
+    expect(wrapper.get('[data-testid="intelligence-test-account"]').text()).toBe('Pro200 ZERO')
+    wrapper.unmount()
+  })
+
   it.each(['', '   ', undefined])('shows an unknown account fallback for unavailable historical names: %s', async (account_name) => {
     const historical = record({ account_name, display_name: undefined })
     listIntelligenceTests.mockResolvedValue({

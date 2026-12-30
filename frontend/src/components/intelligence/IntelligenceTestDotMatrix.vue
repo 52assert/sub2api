@@ -16,13 +16,6 @@
             <span class="text-sm font-semibold text-gray-900 transition-colors group-hover:text-emerald-600 dark:text-gray-100 dark:group-hover:text-emerald-400">
               {{ row.target.display_name }}
             </span>
-            <span
-              v-for="gName in row.target.group_names || []"
-              :key="gName"
-              class="rounded-md bg-white px-2 py-0.5 text-xs text-gray-500 ring-1 ring-gray-200 dark:bg-dark-800 dark:text-gray-400 dark:ring-dark-600"
-            >
-              {{ gName }}
-            </span>
           </button>
           <div class="flex flex-wrap items-center gap-2.5 text-xs">
             <span class="rounded-full px-2 py-0.5 font-medium" :class="healthClass(row.health)">
