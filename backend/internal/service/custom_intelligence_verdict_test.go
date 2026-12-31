@@ -31,6 +31,22 @@ func TestEvaluateDingdongVerdict(t *testing.T) {
 	require.Equal(t, IntelligenceTestVerdictPass, v)
 	require.Contains(t, reason, "大狗大狗叫叫")
 
+	v, reason = EvaluateDingdongVerdict("叮咚鸡！叮咚鸡！🐥\n大狗大狗，叫叫叫！🐶", "", kw)
+	require.Equal(t, IntelligenceTestVerdictPass, v)
+	require.Contains(t, reason, "大狗大狗叫叫叫")
+
+	v, reason = EvaluateDingdongVerdict("大狗，大狗、叫 叫！", "", kw)
+	require.Equal(t, IntelligenceTestVerdictPass, v)
+	require.Contains(t, reason, "大狗大狗叫叫")
+
+	v, reason = EvaluateDingdongVerdict("叮咚叮咚！🐔 你的小鸡已上线，咯咯哒～", "", kw)
+	require.Equal(t, IntelligenceTestVerdictFail, v)
+	require.Contains(t, reason, "未命中")
+
+	v, reason = EvaluateDingdongVerdict("大狗狗，大狗狗！🐶🎶", "", kw)
+	require.Equal(t, IntelligenceTestVerdictFail, v)
+	require.Contains(t, reason, "未命中")
+
 	v, reason = EvaluateDingdongVerdict("“叮咚鸡”是一个网络流行梗，请问有什么我可以帮您的吗？", "", kw)
 	require.Equal(t, IntelligenceTestVerdictFail, v)
 	require.Contains(t, reason, "未命中")

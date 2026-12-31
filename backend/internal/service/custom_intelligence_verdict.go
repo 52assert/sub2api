@@ -8,6 +8,7 @@ import (
 	"sort"
 	"strings"
 	"time"
+	"unicode"
 	"unicode/utf8"
 )
 
@@ -74,7 +75,19 @@ func DetectIntelligenceProbeType(explicitType, prompt string) string {
 	return IntelligenceTestProbeCustom
 }
 
-// EvaluateDingdongVerdict matches the reply against configured keywords (longest first, case-insensitive).
+func normalizeDingdongMatchText(s string) string {
+	var b strings.Builder
+	b.Grow(len(s))
+	for _, r := range s {
+		if unicode.IsLetter(r) || unicode.IsNumber(r) {
+			_, _ = b.WriteRune(unicode.ToLower(r))
+		}
+	}
+	return b.String()
+}
+
+// EvaluateDingdongVerdict matches the reply against configured keywords (longest first, case-insensitive,
+// ignoring punctuation, whitespace, and symbols).
 func EvaluateDingdongVerdict(output, finalMessage string, keywords []string) (verdict, reason string) {
 	text := strings.TrimSpace(output)
 	if text == "" {
@@ -101,8 +114,12 @@ func EvaluateDingdongVerdict(output, finalMessage string, keywords []string) (ve
 		return utf8.RuneCountInString(cleaned[i]) > utf8.RuneCountInString(cleaned[j])
 	})
 	lowerText := strings.ToLower(text)
+	normText := normalizeDingdongMatchText(text)
 	for _, kw := range cleaned {
 		if strings.Contains(lowerText, strings.ToLower(kw)) {
+			return IntelligenceTestVerdictPass, fmt.Sprintf("命中关键词「%s」", kw)
+		}
+		if normKW := normalizeDingdongMatchText(kw); normKW != "" && strings.Contains(normText, normKW) {
 			return IntelligenceTestVerdictPass, fmt.Sprintf("命中关键词「%s」", kw)
 		}
 	}
