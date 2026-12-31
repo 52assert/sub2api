@@ -80,7 +80,7 @@ func normalizeDingdongMatchText(s string) string {
 	b.Grow(len(s))
 	for _, r := range s {
 		if unicode.IsLetter(r) || unicode.IsNumber(r) {
-			b.WriteRune(unicode.ToLower(r))
+			_, _ = b.WriteRune(unicode.ToLower(r))
 		}
 	}
 	return b.String()
