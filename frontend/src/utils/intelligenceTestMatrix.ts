@@ -69,6 +69,11 @@ export function pickSlotWinner(existing: IntelligenceTestRecord | null, candidat
   if (candidateActive && !existingActive) return candidate
   if (existingActive && !candidateActive) return existing
 
+  const existingFailed = resolveEffectiveVerdict(existing) === 'fail'
+  const candidateFailed = resolveEffectiveVerdict(candidate) === 'fail'
+  if (candidateFailed && !existingFailed) return candidate
+  if (existingFailed && !candidateFailed) return existing
+
   const existingType: IntelligenceTestProbeType = resolveProbeType(existing)
   const candidateType: IntelligenceTestProbeType = resolveProbeType(candidate)
   if (candidateType === 'pelican' && existingType !== 'pelican') return candidate

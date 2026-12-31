@@ -234,8 +234,9 @@ func cryptoRandUnit() float64 {
 	return float64(v) / float64(uint64(1)<<53)
 }
 
-// ComputeNextScheduledRun advances prevScheduled forward by interval until it is strictly after now
-// (skipping missed downtime without burst catch-up), then applies uniform random jitter in [-jitterMinutes, +jitterMinutes].
+// ComputeNextScheduledRun advances non-zero prevScheduled forward by at least one interval
+// (preventing early negative-jitter runs from re-triggering the same slot), then skips any
+// missed downtime intervals without burst catch-up, and applies uniform random jitter in [-jitterMinutes, +jitterMinutes].
 func ComputeNextScheduledRun(prevScheduled, now time.Time, interval time.Duration, jitterMinutes int, randUnit func() float64) (nextScheduled, nextRun time.Time) {
 	now = now.UTC()
 	if interval <= 0 {
@@ -247,10 +248,10 @@ func ComputeNextScheduledRun(prevScheduled, now time.Time, interval time.Duratio
 	if randUnit == nil {
 		randUnit = cryptoRandUnit
 	}
-	nextScheduled = prevScheduled.UTC()
-	if nextScheduled.IsZero() {
+	if prevScheduled.IsZero() {
 		nextScheduled = now.Add(interval)
 	} else {
+		nextScheduled = prevScheduled.UTC().Add(interval)
 		for !nextScheduled.After(now) {
 			nextScheduled = nextScheduled.Add(interval)
 		}

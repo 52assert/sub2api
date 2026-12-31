@@ -35,8 +35,10 @@ function makeRecord(overrides: Partial<IntelligenceTestRecord> = {}): Intelligen
 describe('intelligenceTestMatrix', () => {
   const nowMs = Date.parse('2026-12-30T14:00:00Z')
 
-  it('builds 48 slots for 24h at 30m cadence and prioritizes running > pelican > latest', () => {
+  it('builds 48 slots for 24h at 30m cadence and prioritizes running > fail > pelican > latest', () => {
     const olderDing = makeRecord({ id: 1, created_at: '2026-12-30T13:31:00Z', scheduled_at: '2026-12-30T13:30:00Z', probe_type: 'dingdong' })
+    const failedDing = makeRecord({ id: 4, created_at: '2026-12-30T13:31:30Z', scheduled_at: '2026-12-30T13:30:00Z', probe_type: 'dingdong', verdict: 'fail' })
+    const laterPassDing = makeRecord({ id: 5, created_at: '2026-12-30T13:34:00Z', scheduled_at: '2026-12-30T13:30:00Z', probe_type: 'dingdong', verdict: 'pass' })
     const pelican = makeRecord({ id: 2, created_at: '2026-12-30T13:35:00Z', scheduled_at: '2026-12-30T13:30:00Z', probe_type: 'pelican' })
     const running = makeRecord({ id: 3, created_at: '2026-12-30T13:32:00Z', scheduled_at: '2026-12-30T13:30:00Z', status: 'running', verdict: 'unknown' })
 
@@ -45,7 +47,10 @@ describe('intelligenceTestMatrix', () => {
     const slot1 = slotsWithoutRunning.find((s) => s.slotIndex === 1)
     expect(slot1?.record?.id).toBe(2)
 
-    const slotsWithRunning = buildMatrixSlots([olderDing, pelican, running], 24, 30, nowMs)
+    const slotsWithFailAndLaterPass = buildMatrixSlots([failedDing, laterPassDing, pelican], 24, 30, nowMs)
+    expect(slotsWithFailAndLaterPass.find((s) => s.slotIndex === 1)?.record?.id).toBe(4)
+
+    const slotsWithRunning = buildMatrixSlots([failedDing, pelican, running], 24, 30, nowMs)
     expect(slotsWithRunning.find((s) => s.slotIndex === 1)?.record?.id).toBe(3)
   })
 
