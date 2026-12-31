@@ -108,6 +108,11 @@ func TestComputeNextScheduledRun(t *testing.T) {
 	require.Equal(t, now.Add(30*time.Minute), nextSched)
 	require.Equal(t, now.Add(35*time.Minute), nextRun)
 
+	// Early negative-jitter execution must still advance by a full interval so the same slot never re-fires.
+	nextSched, nextRun = ComputeNextScheduledRun(now.Add(4*time.Minute), now, interval, 5, func() float64 { return 0 })
+	require.Equal(t, now.Add(34*time.Minute), nextSched)
+	require.Equal(t, now.Add(29*time.Minute), nextRun)
+
 	// Skips missed downtime intervals instead of emitting a burst in the past.
 	stale := now.Add(-3 * time.Hour)
 	nextSched, nextRun = ComputeNextScheduledRun(stale, now, interval, 5, func() float64 { return 0.5 })
@@ -116,7 +121,7 @@ func TestComputeNextScheduledRun(t *testing.T) {
 	require.Equal(t, nextSched, nextRun)
 
 	// Jitter clamped to never schedule in the past.
-	nextSched, nextRun = ComputeNextScheduledRun(now.Add(1*time.Minute), now, interval, 15, func() float64 { return 0 })
-	require.Equal(t, now.Add(1*time.Minute), nextSched)
-	require.True(t, !nextRun.Before(now.Add(15*time.Second)))
+	nextSched, nextRun = ComputeNextScheduledRun(now.Add(-29*time.Minute-55*time.Second), now, interval, 5, func() float64 { return 0 })
+	require.Equal(t, now.Add(5*time.Second), nextSched)
+	require.Equal(t, now.Add(15*time.Second), nextRun)
 }
