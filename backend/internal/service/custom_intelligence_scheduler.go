@@ -607,10 +607,17 @@ func isAdminRowEligible(row IntelligenceTestAdminTargetRow) bool {
 	if row.Platform != PlatformOpenAI {
 		return false
 	}
-	if row.AccountType != AccountTypeOAuth && row.AccountType != AccountTypeAPIKey {
+	if row.Status != StatusActive || !row.Schedulable {
 		return false
 	}
-	return row.Status == StatusActive && row.Schedulable && row.HasProxy
+	switch row.AccountType {
+	case AccountTypeOAuth:
+		return row.HasProxy
+	case AccountTypeAPIKey:
+		return true
+	default:
+		return false
+	}
 }
 
 func pelicanCadenceDuration(cadence string) (time.Duration, bool) {
@@ -653,7 +660,7 @@ func (s *IntelligenceTestService) resolveScheduledAccounts(ctx context.Context, 
 		if getErr != nil || acc == nil {
 			continue
 		}
-		if acc.ProxyID == nil || *acc.ProxyID <= 0 || acc.Proxy == nil {
+		if acc.Type == AccountTypeOAuth && (acc.ProxyID == nil || *acc.ProxyID <= 0 || acc.Proxy == nil) {
 			continue
 		}
 		if acc.Type == AccountTypeAPIKey && !openai_compat.ShouldUseResponsesAPI(acc.Extra) {

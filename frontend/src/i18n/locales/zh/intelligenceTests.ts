@@ -90,7 +90,7 @@ export default {
     schedulePelicanManual: '仅手动触发',
     schedulePelicanPrompt: '鹈鹕提示词',
     scheduleAccounts: '巡检目标账号',
-    scheduleAccountsHint: '未勾选任何账号时，默认覆盖所有已绑定代理且可用可调度的 OpenAI OAuth / Responses 账号（未配代理账号自动跳过）。',
+    scheduleAccountsHint: '未勾选任何账号时，默认覆盖所有可用可调度的 OpenAI 账号（OAuth 账号需已绑定代理，未配代理自动跳过；Responses API Key 账号支持直连或走代理）。',
     scheduleSaved: '定时巡检设置已保存',
     scheduleSaveFailed: '保存定时巡检设置失败',
     scheduleLoadFailed: '加载定时巡检设置失败',
