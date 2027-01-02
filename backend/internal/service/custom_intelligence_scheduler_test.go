@@ -268,12 +268,14 @@ func TestIntelligenceTestSchedulerTickEnqueuesDueAndSkipsActive(t *testing.T) {
 		{AccountID: 37, AccountName: "Pro200 Event", Platform: PlatformOpenAI, AccountType: AccountTypeOAuth, Status: StatusActive, Schedulable: true, HasProxy: true},
 		{AccountID: 38, AccountName: "Pro200 ZERO", Platform: PlatformOpenAI, AccountType: AccountTypeOAuth, Status: StatusActive, Schedulable: true, HasProxy: true},
 		{AccountID: 39, AccountName: "No Proxy Account", Platform: PlatformOpenAI, AccountType: AccountTypeOAuth, Status: StatusActive, Schedulable: true, HasProxy: false},
+		{AccountID: 43, AccountName: "External API Key", Platform: PlatformOpenAI, AccountType: AccountTypeAPIKey, Status: StatusActive, Schedulable: true, HasProxy: false},
 	}
 	past := time.Now().UTC().Add(-2 * time.Minute)
 	repo.states = []IntelligenceTestScheduleState{
 		{AccountID: 37, ProbeType: IntelligenceTestProbeDingdong, NextScheduledAt: past, NextRunAt: past},
 		{AccountID: 38, ProbeType: IntelligenceTestProbeDingdong, NextScheduledAt: past, NextRunAt: past},
 		{AccountID: 39, ProbeType: IntelligenceTestProbeDingdong, NextScheduledAt: past, NextRunAt: past},
+		{AccountID: 43, ProbeType: IntelligenceTestProbeDingdong, NextScheduledAt: past, NextRunAt: past},
 	}
 	// Mark account 38 as already having an active job.
 	repo.activeJobs[string(rune(38))+":"+IntelligenceTestProbeDingdong] = true
@@ -284,20 +286,24 @@ func TestIntelligenceTestSchedulerTickEnqueuesDueAndSkipsActive(t *testing.T) {
 		37: {ID: 37, Name: "Pro200 Event", Platform: PlatformOpenAI, Type: AccountTypeOAuth, Status: StatusActive, Schedulable: true, ProxyID: &proxyID, Proxy: proxy},
 		38: {ID: 38, Name: "Pro200 ZERO", Platform: PlatformOpenAI, Type: AccountTypeOAuth, Status: StatusActive, Schedulable: true, ProxyID: &proxyID, Proxy: proxy},
 		39: {ID: 39, Name: "No Proxy Account", Platform: PlatformOpenAI, Type: AccountTypeOAuth, Status: StatusActive, Schedulable: true},
+		43: {ID: 43, Name: "External API Key", Platform: PlatformOpenAI, Type: AccountTypeAPIKey, Status: StatusActive, Schedulable: true},
 	}}
 	svc := NewIntelligenceTestService(repo, accounts, &intelligenceTestGeneratorStub{})
 	t.Cleanup(svc.Stop)
 
 	require.NoError(t, svc.tickScheduler(context.Background()))
-	require.Len(t, repo.records, 1)
-	require.Equal(t, int64(37), repo.records[0].AccountID)
-	require.Equal(t, IntelligenceTestTriggerAuto, repo.records[0].TriggerSource)
-	require.Equal(t, IntelligenceTestProbeDingdong, repo.records[0].ProbeType)
-	require.NotNil(t, repo.records[0].ScheduledAt)
+	require.Len(t, repo.records, 2)
+	enqueuedIDs := []int64{repo.records[0].AccountID, repo.records[1].AccountID}
+	require.ElementsMatch(t, []int64{37, 43}, enqueuedIDs)
+	for _, rec := range repo.records {
+		require.Equal(t, IntelligenceTestTriggerAuto, rec.TriggerSource)
+		require.Equal(t, IntelligenceTestProbeDingdong, rec.ProbeType)
+		require.NotNil(t, rec.ScheduledAt)
+	}
 
 	for _, st := range repo.states {
 		if st.AccountID == 39 {
-			// Account 39 without proxy must never be scheduled or enqueued.
+			// OAuth account 39 without proxy must never be scheduled or enqueued.
 			require.Equal(t, past, st.NextRunAt)
 			continue
 		}

@@ -90,7 +90,7 @@ export default {
     schedulePelicanManual: 'Manual only',
     schedulePelicanPrompt: 'Pelican prompt',
     scheduleAccounts: 'Target accounts',
-    scheduleAccountsHint: 'When none are selected, all active schedulable OpenAI OAuth / Responses accounts with a configured proxy are included (accounts without a proxy are automatically skipped).',
+    scheduleAccountsHint: 'When none are selected, all active schedulable OpenAI accounts are included (OAuth accounts require a configured proxy and are skipped otherwise; Responses API key accounts support direct or proxied connections).',
     scheduleSaved: 'Schedule settings saved',
     scheduleSaveFailed: 'Failed to save schedule settings',
     scheduleLoadFailed: 'Failed to load schedule settings',
